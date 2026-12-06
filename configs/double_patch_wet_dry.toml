@@ -1,0 +1,135 @@
+# Two-region flowing case for the Part 4 wetting-and-drying
+# trapezoidal shallow-water solver.
+#
+# Lengths are in meters and time is in seconds.
+#
+# This case preserves the refined grid and roughness-region arrangement
+# used by the verified Part 3 double-patch case. The shallower Part 4
+# flow leaves the upper trapezoidal banks dry and exercises shoreline
+# movement around two asymmetric roughness regions.
+
+[simulation]
+name = "double_patch_wet_dry"
+
+
+[domain]
+length = 200.0
+width = 20.0
+
+# Refined grid retained from the corresponding Part 3 double-patch case.
+nx = 200
+ny = 80
+
+# Centerline bed elevation:
+#
+# z_center(x) = bed_elevation_at_x0 - bed_slope*x
+bed_slope = 1.0e-3
+bed_elevation_at_x0 = 10.0
+
+
+[geometry]
+# Centered trapezoidal cross-section with 5H:1V banks.
+bottom_width = 10.0
+bank_height = 1.0
+
+
+[flow]
+mode = "discharge"
+
+gravity = 9.81
+
+# Imposed discharge per unit wetted horizontal width.
+#
+# The upstream boundary assigns this value only to wet ghost cells.
+# Consequently, total imposed discharge is based on the discrete wetted
+# width and not the complete 20 m bank-to-bank channel width.
+discharge_per_width = 0.40
+
+# Depths are measured vertically above the channel centerline bed.
+#
+# At the channel center:
+#
+# u = q/h = 0.40/0.75 = approximately 0.533 m/s
+# Fr = u/sqrt(g*h) = approximately 0.197
+#
+# The continuous wetted width is approximately 17.5 m. The solver will
+# calculate and report the discrete wetted width represented by the grid.
+initial_centerline_depth = 0.75
+downstream_centerline_depth = 0.75
+
+
+[roughness]
+base_manning_n = 0.030
+
+# Regions are applied in the listed order. The upper patch therefore
+# controls cells inside the plan-view overlap between the two regions.
+#
+# These limits and Manning values match the inspected Part 3
+# double-patch reference case.
+[[roughness.regions]]
+name = "lower_patch"
+manning_n = 0.055
+x_limits = [25.0, 50.0]
+y_limits = [2.0, 6.0]
+
+[[roughness.regions]]
+name = "upper_patch"
+manning_n = 0.080
+x_limits = [100.0, 125.0]
+y_limits = [12.0, 16.0]
+
+
+[wetting_drying]
+# Cells at or below this depth become exact dry states:
+#
+# h = hu = hv = 0
+#
+# Any resulting tiny volume adjustment is explicitly tracked.
+dry_depth = 1.0e-6
+
+# Separate lower bound used for wet-cell velocity division and shallow
+# source-term evaluation. It does not independently change stored depth.
+velocity_depth = 1.0e-5
+
+# A depth below the negative of this tolerance is rejected as a physical
+# state failure. Roundoff-scale negative values within the tolerance are
+# normalized to zero and included in the volume-correction diagnostic.
+negative_depth_tolerance = 1.0e-12
+
+
+[numerics]
+cfl = 0.4
+
+# This duration matches the established Part 3 double-patch case and is
+# long enough to examine convergence toward steady flow.
+simulation_end_time = 500.0
+maximum_steps = 300000
+
+# Print and store residual and wet/dry diagnostics every this many
+# accepted time steps.
+print_every = 25
+
+
+[output]
+# Relative paths are resolved from the part4_scripts directory.
+directory = "output"
+
+show_summary = true
+save_results = true
+
+# Full-field history is optional during ordinary runs but is enabled here
+# so the shoreline and velocity response can be animated afterward.
+#
+# The refined grid can produce a large NPZ file. Set save_history = false
+# when only final fields and lightweight diagnostics are needed.
+save_history = true
+history_interval = 5.0
+
+
+[checkpoint]
+enabled = true
+interval = 25.0
+
+# Keep only latest_checkpoint.npz to limit storage during the refined run.
+keep_all = false
+save_on_interrupt = true

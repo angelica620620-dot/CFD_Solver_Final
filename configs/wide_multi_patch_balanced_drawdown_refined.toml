@@ -1,0 +1,100 @@
+# Mesh-refinement check for the balanced wide-channel drawdown case.
+#
+# This file changes the grid from 300 x 180 to 450 x 270 while preserving
+# the physical domain, flow, roughness, CFL number, and final time.
+
+[simulation]
+name = "wide_multi_patch_balanced_drawdown_refined"
+
+
+[domain]
+length = 200.0
+width = 30.0
+
+# Baseline:
+# dx = 200/300 = approximately 0.667 m
+# dy = 30/180  = approximately 0.167 m
+#
+# Refined:
+# dx = 200/450 = approximately 0.444 m
+# dy = 30/270  = approximately 0.111 m
+nx = 450
+ny = 270
+
+bed_slope = 1.0e-3
+bed_elevation_at_x0 = 10.0
+
+
+[geometry]
+# Symmetric trapezoid with 10H:1V banks.
+bottom_width = 10.0
+bank_height = 1.0
+
+
+[flow]
+mode = "discharge"
+
+gravity = 9.81
+discharge_per_width = 0.21
+
+# Initial wetted range is approximately 5.2 <= y <= 24.8 m.
+# The lower downstream depth creates a drawdown transient.
+initial_centerline_depth = 0.48
+downstream_centerline_depth = 0.38
+
+
+[roughness]
+base_manning_n = 0.030
+
+[[roughness.regions]]
+name = "lower_upstream_patch"
+manning_n = 0.140
+x_limits = [32.5, 67.5]
+y_limits = [5.0, 14.5]
+
+[[roughness.regions]]
+name = "upper_middle_patch"
+manning_n = 0.180
+x_limits = [82.5, 117.5]
+y_limits = [15.5, 25.0]
+
+[[roughness.regions]]
+name = "lower_downstream_patch"
+manning_n = 0.160
+x_limits = [137.5, 172.5]
+y_limits = [5.0, 14.5]
+
+
+[wetting_drying]
+dry_depth = 1.0e-6
+velocity_depth = 1.0e-5
+negative_depth_tolerance = 1.0e-12
+
+
+[numerics]
+# Retain the baseline CFL so only the mesh changes.
+cfl = 0.4
+
+# Use the same physical comparison time as the baseline.
+simulation_end_time = 600.0
+
+# Increased only to accommodate the smaller time steps.
+maximum_steps = 1200000
+
+print_every = 25
+
+
+[output]
+directory = "output"
+
+show_summary = true
+save_results = true
+save_history = true
+history_interval = 10.0
+
+
+[checkpoint]
+enabled = true
+interval = 25.0
+keep_all = false
+save_on_interrupt = true

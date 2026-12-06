@@ -1,0 +1,44 @@
+# macOS metadata
+.DS_Store
+
+# Local Python environment and caches
+.venv/
+__pycache__/
+*.py[cod]
+
+# LaTeX auxiliary files
+*.aux
+*.bbl
+*.bcf
+*.blg
+*.dvi
+*.fdb_latexmk
+*.fls
+*.glg
+*.glo
+*.gls
+*.idx
+*.ilg
+*.ind
+*.ist
+*.lof
+*.log
+*.lot
+*.nav
+*.out
+*.pdfsync
+*.run.xml
+*.snm
+*.synctex.gz
+*.toc
+*.vrb
+*.xdv
+_minted*/
+
+# Large generated solver results, checkpoints, and animations remain local.
+# They are retained in the zipped submission but are not suitable for normal
+# GitHub storage because several files exceed GitHub's per-file size limit.
+output/
+
+# Abandoned atomic-write temporary files
+*.tmp

@@ -1,0 +1,182 @@
+# Wide-trapezoid, asymmetric multi-patch wetting-and-drying stress test.
+#
+# This case is intentionally exaggerated to showcase:
+#
+# - Wet and dry bank cells.
+# - Shoreline movement on gentle trapezoidal banks.
+# - Backwater upstream of strong roughness regions.
+# - Alternating cross-channel flow diversion.
+# - Acceleration through lower-resistance bypass corridors.
+#
+# It is a numerical demonstration case rather than a calibrated model of
+# a particular natural channel or flood event.
+#
+# Lengths are in meters and time is in seconds.
+
+
+[simulation]
+name = "wide_multi_patch_balanced_drawdown"
+
+#[simulation]
+#name = "wide_multi_patch_wet_dry"
+
+
+[domain]
+length = 200.0
+width = 30.0
+
+# The grid is refined more heavily across the channel because shoreline
+# movement and the trapezoidal banks are the principal features of this
+# test.
+#
+# dx = 200/300 = approximately 0.667 m
+# dy = 30/180 = approximately 0.167 m
+nx = 300
+ny = 180
+
+# Longitudinal centerline bed:
+#
+# z_center(x) = bed_elevation_at_x0 - bed_slope*x
+bed_slope = 1.0e-3
+bed_elevation_at_x0 = 10.0
+
+
+[geometry]
+# Centered trapezoidal channel.
+#
+# Total width       = 30 m
+# Bottom width      = 10 m
+# Horizontal bank run on each side = (30 - 10)/2 = 10 m
+# Bank height       = 1 m
+#
+# The resulting bank slope is 10H:1V. These banks are gentler than the
+# 5H:1V banks used by the previous 20 m-wide cases, so a modest change
+# in water-surface elevation produces more visible lateral shoreline
+# movement.
+bottom_width = 10.0
+bank_height = 1.0
+
+
+[flow]
+mode = "discharge"
+
+gravity = 9.81
+
+# The discharge and initial centerline depth preserve a moderate nominal
+# centerline velocity:
+#
+# u_center = q/h = 0.21/0.40 = 0.525 m/s
+#
+# The associated centerline Froude number is approximately:
+#
+# Fr = 0.525/sqrt(9.81*0.40) = approximately 0.265
+#
+# The flow therefore begins subcritical.
+discharge_per_width = 0.21
+
+# Depths are measured vertically above the centerline bed.
+#
+# For a 10H:1V bank and h_center = 0.40 m, the approximate continuous
+# wetted width is:
+#
+# B_wet = 10 + 2(10)(0.40) = 18 m
+#
+# The initial continuous shoreline is therefore approximately:
+#
+# 6 m <= y <= 24 m
+#
+# This leaves about 6 m of initially dry bank on each side.
+initial_centerline_depth = 0.48
+downstream_centerline_depth = 0.38
+
+
+[roughness]
+base_manning_n = 0.030
+
+# Roughness regions are applied in their listed order.
+#
+# Each region reaches slightly beyond the approximate initial shoreline.
+# Therefore, cells that become newly wet inside a patch automatically
+# receive the patch roughness.
+
+# First patch: extends from the lower bank through the lower half of the
+# wetted channel. The lower-side flow is strongly resisted, encouraging
+# diversion toward increasing y.
+[[roughness.regions]]
+name = "lower_upstream_patch"
+manning_n = 0.140
+x_limits = [32.5, 67.5]
+y_limits = [5.0, 14.5]
+
+# Second patch: extends from the upper half of the channel onto the upper
+# bank. It encourages diversion back toward decreasing y.
+[[roughness.regions]]
+name = "upper_middle_patch"
+manning_n = 0.180
+x_limits = [82.5, 117.5]
+y_limits = [15.5, 25.0]
+
+# Third patch: returns to the lower side, producing another alternating
+# diversion farther downstream.
+[[roughness.regions]]
+name = "lower_downstream_patch"
+manning_n = 0.160
+x_limits = [137.5, 172.5]
+y_limits = [5.0, 14.5]
+
+
+[wetting_drying]
+# Cells at or below this depth become exact dry states:
+#
+# h = hu = hv = 0
+#
+# Any tiny volume adjustment produced by this normalization is tracked
+# explicitly by the solver diagnostics.
+dry_depth = 1.0e-6
+
+# Separate depth used only to regularize wet-cell velocity division and
+# shallow source-term calculations.
+velocity_depth = 1.0e-5
+
+# Negative depths larger in magnitude than this tolerance are rejected.
+# Roundoff-scale negative values within the tolerance are normalized and
+# included in the volume-correction history.
+negative_depth_tolerance = 1.0e-12
+
+
+[numerics]
+cfl = 0.4
+
+# Six hundred seconds allows disturbances from all three patches to
+# propagate through the 200 m channel and approach a steady response.
+#
+# This is still a steady-forcing case. Any initial transient motion
+# should gradually decay rather than produce sustained sloshing.
+simulation_end_time = 600.0
+maximum_steps = 800000
+
+# Print and save lightweight diagnostics after this many accepted steps.
+print_every = 25
+
+
+[output]
+# Relative output paths are resolved from part4_scripts.
+directory = "output"
+
+show_summary = true
+save_results = true
+
+# History is required for depth and speed animations. A 10-second
+# interval keeps the refined-grid result file from becoming unnecessarily
+# large while retaining enough frames to observe shoreline adjustment.
+save_history = true
+history_interval = 10.0
+
+
+[checkpoint]
+enabled = true
+interval = 25.0
+
+# Retain only the latest scheduled checkpoint during this expensive run.
+keep_all = false
+save_on_interrupt = true

@@ -1,0 +1,142 @@
+# Deliberately dramatic two-region wetting-and-drying test.
+#
+# This case uses shallower initial flow, stronger roughness regions,
+# alternating lower-bank and upper-bank patches, and a refined grid.
+# It is intended to make cross-channel diversion and shoreline movement
+# easier to observe. It should be treated as a stress or demonstration
+# case rather than the moderate reference case.
+#
+# Lengths are in meters and time is in seconds.
+
+[simulation]
+name = "dramatic_double_patch_wet_dry"
+
+
+[domain]
+length = 200.0
+width = 20.0
+
+# Finer grid for resolving the wet/dry shoreline and the flow around
+# each roughness region.
+nx = 300
+ny = 120
+
+# Centerline bed elevation:
+#
+# z_center(x) = bed_elevation_at_x0 - bed_slope*x
+bed_slope = 1.0e-3
+bed_elevation_at_x0 = 10.0
+
+
+[geometry]
+# Centered trapezoidal cross-section.
+#
+# The 20 m total width, 10 m bottom width, and 1 m bank height
+# produce symmetric 5H:1V banks.
+bottom_width = 10.0
+bank_height = 1.0
+
+
+[flow]
+mode = "discharge"
+
+gravity = 9.81
+
+# The discharge per unit wetted horizontal width is reduced together
+# with the initial depth:
+#
+# u_center = q/h = 0.24/0.45 = approximately 0.533 m/s
+#
+# This preserves approximately the same nominal centerline velocity as
+# the moderate double-patch case. The more dramatic response should
+# therefore arise primarily from the shallower shoreline and stronger
+# roughness patches rather than from a larger imposed velocity.
+discharge_per_width = 0.24
+
+# Depths are measured vertically above the centerline bed.
+#
+# For a centerline depth of 0.45 m, the continuous initial wetted range
+# is approximately:
+#
+# 2.75 m <= y <= 17.25 m
+#
+# The exact numerical shoreline is determined by the cell centers.
+initial_centerline_depth = 0.45
+downstream_centerline_depth = 0.45
+
+
+[roughness]
+base_manning_n = 0.030
+
+# The first roughness region extends from the lower bank through the
+# lower half of the channel. Flow can preferentially bypass it toward
+# the upper side of the channel.
+[[roughness.regions]]
+name = "lower_dramatic_patch"
+manning_n = 0.140
+x_limits = [45.0, 100.0]
+y_limits = [2.5, 11.5]
+
+# The second region is located farther downstream and extends from the
+# upper bank through the upper half of the channel. It encourages the
+# opposite cross-channel response.
+[[roughness.regions]]
+name = "upper_dramatic_patch"
+manning_n = 0.180
+x_limits = [110.0, 165.0]
+y_limits = [8.5, 17.5]
+
+
+[wetting_drying]
+# Cells at or below this depth become exact dry states:
+#
+# h = hu = hv = 0
+#
+# Any associated tiny volume adjustment is recorded explicitly.
+dry_depth = 1.0e-6
+
+# Separate regularization depth used for wet-cell velocity division and
+# shallow source-term calculations.
+velocity_depth = 1.0e-5
+
+# Depths below the negative of this tolerance are rejected. Roundoff-
+# scale negative values within the tolerance are normalized to zero and
+# included in the numerical volume-correction history.
+negative_depth_tolerance = 1.0e-12
+
+
+[numerics]
+cfl = 0.4
+
+# The longer duration allows both roughness disturbances and their
+# associated shoreline responses to propagate through the channel.
+simulation_end_time = 600.0
+maximum_steps = 600000
+
+# Print and store residual and wet/dry diagnostics at this accepted-step
+# interval.
+print_every = 25
+
+
+[output]
+# Relative paths are resolved from the part4_scripts directory.
+directory = "output"
+
+show_summary = true
+save_results = true
+
+# History is enabled so depth, speed, and wet/dry evolution can be
+# animated after the simulation. The 10 s interval limits the size of
+# the result file produced by the 300 x 120 grid.
+save_history = true
+history_interval = 10.0
+
+
+[checkpoint]
+enabled = true
+interval = 25.0
+
+# Retain only the most recent scheduled checkpoint during this
+# relatively expensive run.
+keep_all = false
+save_on_interrupt = true

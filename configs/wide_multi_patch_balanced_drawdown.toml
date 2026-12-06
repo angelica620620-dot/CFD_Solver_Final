@@ -1,0 +1,111 @@
+# Baseline widened-trapezoid, asymmetric multi-patch wetting-and-drying
+# drawdown case.
+#
+# This is a numerical demonstration designed to show:
+#
+# - Wet and dry bank cells.
+# - Shoreline movement on gentle trapezoidal banks.
+# - Backwater upstream of strong roughness regions.
+# - Alternating cross-channel diversion.
+# - Acceleration through lower-resistance corridors.
+#
+# It is not a calibrated model of a particular natural flood event.
+# Lengths are in meters and time is in seconds.
+
+
+[simulation]
+name = "wide_multi_patch_balanced_drawdown"
+
+
+[domain]
+length = 200.0
+width = 30.0
+
+# dx = 200/300 = approximately 0.667 m
+# dy = 30/180  = approximately 0.167 m
+nx = 300
+ny = 180
+
+bed_slope = 1.0e-3
+bed_elevation_at_x0 = 10.0
+
+
+[geometry]
+# The 30 m total width and 10 m bottom width produce a 10 m horizontal
+# bank run on each side. With a 1 m bank height, the banks are 10H:1V.
+bottom_width = 10.0
+bank_height = 1.0
+
+
+[flow]
+mode = "discharge"
+
+gravity = 9.81
+discharge_per_width = 0.21
+
+# Depths are measured vertically above the centerline bed.
+#
+# For 10H:1V banks and an initial centerline depth of 0.48 m:
+#
+# wetted width = 10 + 2(10)(0.48) = 19.6 m
+#
+# The approximate initial continuous shoreline is therefore:
+#
+# 5.2 m <= y <= 24.8 m
+#
+# The lower downstream depth introduces the drawdown transient.
+initial_centerline_depth = 0.48
+downstream_centerline_depth = 0.38
+
+
+[roughness]
+base_manning_n = 0.030
+
+# Roughness regions are applied in their listed order.
+
+[[roughness.regions]]
+name = "lower_upstream_patch"
+manning_n = 0.140
+x_limits = [32.5, 67.5]
+y_limits = [5.0, 14.5]
+
+[[roughness.regions]]
+name = "upper_middle_patch"
+manning_n = 0.180
+x_limits = [82.5, 117.5]
+y_limits = [15.5, 25.0]
+
+[[roughness.regions]]
+name = "lower_downstream_patch"
+manning_n = 0.160
+x_limits = [137.5, 172.5]
+y_limits = [5.0, 14.5]
+
+
+[wetting_drying]
+dry_depth = 1.0e-6
+velocity_depth = 1.0e-5
+negative_depth_tolerance = 1.0e-12
+
+
+[numerics]
+cfl = 0.4
+simulation_end_time = 600.0
+maximum_steps = 800000
+print_every = 25
+
+
+[output]
+directory = "output"
+
+show_summary = true
+save_results = true
+save_history = true
+history_interval = 10.0
+
+
+[checkpoint]
+enabled = true
+interval = 25.0
+keep_all = false
+save_on_interrupt = true

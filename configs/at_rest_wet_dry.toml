@@ -1,0 +1,127 @@
+# Partially wet lake-at-rest validation for the Part 4 wetting-and-drying
+# trapezoidal shallow-water solver.
+#
+# Lengths are in meters and time is in seconds.
+#
+# This case uses a nonzero longitudinal bed slope and trapezoidal
+# cross-channel topography. The water surface lies below the top of the
+# banks, so some cells are initially dry.
+#
+# A correct well-balanced wetting-and-drying implementation should:
+#
+# - Preserve a spatially constant water-surface elevation in wet cells.
+# - Preserve u = v = 0 to approximately floating-point roundoff.
+# - Keep the initial wet/dry shoreline stationary.
+# - Avoid generating water in initially dry cells above the shoreline.
+# - Maintain a negligible mass-balance residual.
+
+[simulation]
+name = "at_rest_wet_dry"
+
+
+[domain]
+# Channel planform dimensions.
+length = 200.0
+width = 20.0
+
+# Number of physical Cartesian finite-volume cells.
+#
+# The increased cross-channel resolution provides a clearer representation
+# of the wet/dry shoreline on the trapezoidal banks.
+nx = 100
+ny = 40
+
+# Centerline bed elevation:
+#
+# z_center(x) = bed_elevation_at_x0 - bed_slope*x
+bed_slope = 1.0e-3
+bed_elevation_at_x0 = 10.0
+
+
+[geometry]
+# Centered trapezoidal cross-section.
+#
+# Total width: 20 m
+# Flat bottom width: 10 m
+# Bank height: 1 m
+#
+# Each bank therefore has a horizontal run of 5 m and a side slope
+# of 5H:1V.
+bottom_width = 10.0
+bank_height = 1.0
+
+
+[flow]
+# Initialize a constant free-surface elevation with zero momentum.
+mode = "still_water"
+
+gravity = 9.81
+discharge_per_width = 0.0
+
+# This elevation submerges the central channel while leaving the upper
+# portions of both trapezoidal banks dry.
+#
+# Because the centerline bed slopes downward in x, the wetted width varies
+# gradually along the channel even though eta is spatially constant.
+initial_water_surface_elevation = 10.65
+
+
+[roughness]
+# Roughness is dynamically inactive while velocity remains zero.
+base_manning_n = 0.030
+
+# No roughness regions are used in this well-balanced validation case.
+
+
+[wetting_drying]
+# Cells at or below this depth are normalized to the exact dry state:
+#
+# h = hu = hv = 0
+#
+# The resulting tiny volume adjustment is recorded explicitly by the
+# solver and is not hidden inside the mass-conservation diagnostic.
+dry_depth = 1.0e-6
+
+# Wet-cell velocity calculations use max(h, velocity_depth) in their
+# denominator. This is intentionally separate from dry-cell classification.
+velocity_depth = 1.0e-5
+
+# A depth below the negative of this tolerance is a physical-state error.
+# Negative depths within this roundoff-scale tolerance are normalized to
+# zero and included in the recorded numerical volume correction.
+negative_depth_tolerance = 1.0e-12
+
+
+[numerics]
+cfl = 0.4
+
+# A short run is sufficient to expose an incorrect wet/dry hydrostatic
+# balance or unintended shoreline movement.
+simulation_end_time = 20.0
+maximum_steps = 100000
+
+# Print and store residual and wet/dry diagnostics every this many
+# accepted time steps.
+print_every = 25
+
+
+[output]
+# Relative paths are resolved from the part4_scripts directory.
+directory = "output"
+
+show_summary = true
+save_results = true
+
+# Stored snapshots allow the stationary shoreline to be checked using
+# the depth and speed animations.
+save_history = true
+history_interval = 1.0
+
+
+[checkpoint]
+enabled = true
+interval = 5.0
+
+# Keep only the most recent periodic checkpoint for this validation case.
+keep_all = false
+save_on_interrupt = true

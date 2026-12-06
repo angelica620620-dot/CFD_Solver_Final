@@ -1,0 +1,2350 @@
+\documentclass[11pt]{article}
+
+\usepackage[letterpaper,margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+\usepackage{xcolor}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.55em}
+\setlist[itemize]{topsep=0.25em,itemsep=0.2em}
+\setlist[enumerate]{topsep=0.25em,itemsep=0.35em}
+
+\title{CFD Solver Notes}
+\author{Angelica Cuevas}
+\date{Last updated: December 5, 2026}
+
+\begin{document}
+
+\maketitle
+\tableofcontents
+\newpage
+
+
+\section{Solver Progression}
+
+The project contains four retained solver stages.
+
+\begin{description}
+
+    \item[Part 1]
+    Original verified rectangular-channel reference implementation.
+
+    \item[Part 2]
+    Modular rectangular-channel solver with TOML configuration, ordered
+    roughness regions, result storage, checkpointing, restart, diagnostics,
+    and visualization.
+
+    \item[Part 3]
+    Fully wet trapezoidal-channel solver using a two-dimensional bed and
+    hydrostatic reconstruction.
+
+    \item[Part 4]
+    Conservative wetting-and-drying trapezoidal solver with exact dry states,
+    positivity protection, moving shorelines, wet/dry diagnostics, and
+    exportable animations.
+
+\end{description}
+
+The implementations are stored separately:
+
+\begin{verbatim}
+part1_scripts/
+part2_scripts/
+part3_scripts/
+part4_scripts/
+\end{verbatim}
+
+Earlier stages remain available as regression and comparison cases. Part 4
+does not overwrite or replace them.
+
+
+\section{Governing Shallow-Water Equations}
+
+The equations are obtained by depth-averaging the incompressible
+Navier--Stokes equations and assuming hydrostatic vertical pressure.
+
+The conservative state is
+
+\[
+\mathbf{U}
+=
+\begin{bmatrix}
+h\\
+hu\\
+hv
+\end{bmatrix},
+\]
+
+where
+
+\[
+h(x,y,t)
+=
+\text{water depth},
+\]
+
+\[
+u(x,y,t)
+=
+\text{depth-averaged downstream velocity},
+\]
+
+\[
+v(x,y,t)
+=
+\text{depth-averaged cross-channel velocity}.
+\]
+
+The discharge components per unit width are \(hu\) and \(hv\). Bed elevation
+and water-surface elevation are
+
+\[
+z_b(x,y)
+=
+\text{bed elevation},
+\]
+
+\[
+\eta
+=
+h+z_b.
+\]
+
+
+\subsection{Conservation of Water}
+
+\[
+\frac{\partial h}{\partial t}
++
+\frac{\partial(hu)}{\partial x}
++
+\frac{\partial(hv)}{\partial y}
+=
+0.
+\]
+
+A cell's depth changes according to the net water flux through its faces.
+
+
+\subsection{Downstream Momentum}
+
+\[
+\frac{\partial(hu)}{\partial t}
++
+\frac{\partial}{\partial x}
+\left(
+hu^2+\frac{1}{2}gh^2
+\right)
++
+\frac{\partial(huv)}{\partial y}
+=
+-gh\frac{\partial z_b}{\partial x}
++
+S_{fx}.
+\]
+
+
+\subsection{Cross-Channel Momentum}
+
+\[
+\frac{\partial(hv)}{\partial t}
++
+\frac{\partial(huv)}{\partial x}
++
+\frac{\partial}{\partial y}
+\left(
+hv^2+\frac{1}{2}gh^2
+\right)
+=
+-gh\frac{\partial z_b}{\partial y}
++
+S_{fy}.
+\]
+
+The rectangular solver has
+
+\[
+\frac{\partial z_b}{\partial y}=0.
+\]
+
+The trapezoidal solver has nonzero cross-channel bed variation and therefore
+requires a consistent treatment of both bed-gradient directions.
+
+
+\subsection{Manning Friction}
+
+The implemented momentum-source expressions are
+
+\[
+S_{fx}
+=
+-\frac{
+gn^2u\sqrt{u^2+v^2}
+}{
+h^{1/3}
+},
+\]
+
+\[
+S_{fy}
+=
+-\frac{
+gn^2v\sqrt{u^2+v^2}
+}{
+h^{1/3}
+}.
+\]
+
+The negative signs cause friction to oppose the velocity vector. Manning
+roughness is stored as a complete physical field \(n(x,y)\).
+
+
+\section{Part 1 Reference Implementation}
+
+The original verified implementation is:
+
+\begin{verbatim}
+part1_scripts/shallow_water_2d_v2.py
+\end{verbatim}
+
+It uses:
+
+\begin{itemize}
+    \item A fully wet rectangular channel.
+    \item A structured Cartesian finite-volume grid.
+    \item Conservative state ordering \([h,hu,hv]^T\).
+    \item HLL numerical fluxes.
+    \item SSP-RK2 time integration.
+    \item A two-dimensional CFL time step.
+    \item Constant longitudinal bed slope.
+    \item Manning friction.
+    \item Prescribed upstream discharge.
+    \item Prescribed downstream normal depth.
+    \item Reflective slip-wall side boundaries.
+\end{itemize}
+
+The Part 1 script remains a reference for the original rectangular numerical
+behavior.
+
+
+\section{Part 2 Modular Rectangular Solver}
+
+The Part 2 directory is:
+
+\begin{verbatim}
+part2_scripts/
+    shallow_water.py
+    solver.py
+    configuration.py
+    plotting.py
+    view_results.py
+    configs/
+    output/
+\end{verbatim}
+
+Part 2 reorganizes the original calculation and adds:
+
+\begin{itemize}
+    \item TOML controls.
+    \item Ordered roughness regions.
+    \item Case-based output directories.
+    \item Pickle-free result storage.
+    \item Optional full-field history.
+    \item Steady-state residual histories.
+    \item Periodic and interruption checkpoints.
+    \item Compatible restart.
+    \item Static result plots.
+    \item Depth, speed, and residual animations.
+\end{itemize}
+
+The rectangular Part 2 implementation remains useful for regression because it
+does not contain the physical and numerical changes required by trapezoidal
+topography.
+
+
+\section{Part 3 Trapezoidal Solver}
+
+The current Part 3 directory is:
+
+\begin{verbatim}
+part3_scripts/
+    shallow_water.py
+    solver.py
+    configuration.py
+    plotting.py
+    view_results.py
+    configs/
+        at_rest_trap.toml
+        default_trap.toml
+        double_patch_trap.toml
+    output/
+\end{verbatim}
+
+Part 3 is restricted to fully wet flow. It does not yet implement moving
+shorelines or wetting and drying.
+
+
+\subsection{Cartesian Finite-Volume Grid}
+
+The horizontal computational domain remains a uniform Cartesian grid. For
+channel length \(L\), width \(W\), and grid dimensions \(n_x\) and \(n_y\),
+
+\[
+\Delta x
+=
+\frac{L}{n_x},
+\qquad
+\Delta y
+=
+\frac{W}{n_y}.
+\]
+
+For the current default grid,
+
+\[
+L=200\ \mathrm{m},
+\qquad
+W=20\ \mathrm{m},
+\qquad
+n_x=100,
+\qquad
+n_y=20,
+\]
+
+so
+
+\[
+\Delta x=2\ \mathrm{m},
+\qquad
+\Delta y=1\ \mathrm{m}.
+\]
+
+There are \(100\times20\) rectangular horizontal cells. Each cell represents
+one vertical, depth-averaged water column and stores:
+
+\begin{itemize}
+    \item One depth \(h\).
+    \item One downstream momentum \(hu\).
+    \item One cross-channel momentum \(hv\).
+    \item One bed elevation \(z_b\).
+    \item One Manning coefficient \(n\).
+\end{itemize}
+
+The grid is not rotated or transformed to follow the banks. The numerical
+cells remain rectangular in the horizontal \(x\)-\(y\) plane.
+
+
+\subsection{Trapezoidal Bed Geometry}
+
+The symmetric trapezoid is defined by:
+
+\begin{itemize}
+    \item Total channel width \(W\).
+    \item Flat-bottom width \(b\).
+    \item Bank height \(H\).
+\end{itemize}
+
+The horizontal run of either bank is
+
+\[
+r_b
+=
+\frac{W-b}{2}.
+\]
+
+The bank side slope is
+
+\[
+m
+=
+\frac{r_b}{H},
+\]
+
+expressed as horizontal distance per unit vertical rise.
+
+The cross-channel bed elevation relative to the centerline bed is
+
+\[
+z_{\mathrm{cross}}(y)
+=
+H
+\max
+\left[
+0,
+\frac{
+\left|y-\frac{W}{2}\right|
+-\frac{b}{2}
+}{
+\frac{W-b}{2}
+}
+\right].
+\]
+
+The longitudinal centerline bed is
+
+\[
+z_{\mathrm{center}}(x)
+=
+z_{b,0}-S_0x.
+\]
+
+The complete bed is therefore
+
+\[
+z_b(x,y)
+=
+z_{b,0}
+-
+S_0x
++
+z_{\mathrm{cross}}(y).
+\]
+
+The default values
+
+\[
+W=20\ \mathrm{m},
+\qquad
+b=10\ \mathrm{m},
+\qquad
+H=1\ \mathrm{m}
+\]
+
+give
+
+\[
+r_b=5\ \mathrm{m},
+\qquad
+m=5,
+\]
+
+or \(5\mathrm{H}:1\mathrm{V}\) banks.
+
+
+\subsection{Cell-Centered Staircase Representation}
+
+Bed elevation is evaluated at cell centers. Each finite-volume cell has one
+constant numerical bed elevation.
+
+The numerical bed is therefore a staircase approximation of the intended
+continuous trapezoid. It is not composed of sloping computational cells.
+
+For the lower bank of the default \(20\)-row grid, cell centers occur at
+
+\[
+y
+=
+0.5,\ 1.5,\ 2.5,\ 3.5,\ 4.5,\ 5.5\ \mathrm{m}.
+\]
+
+Their relative bed elevations are approximately
+
+\[
+z_{\mathrm{cross}}
+=
+0.9,\ 0.7,\ 0.5,\ 0.3,\ 0.1,\ 0.0\ \mathrm{m}.
+\]
+
+Most adjacent changes are \(0.2\ \mathrm{m}\), while the final change into the
+flat bottom is \(0.1\ \mathrm{m}\). The continuous bank toe lies at
+\(y=5\ \mathrm{m}\), halfway between the cell centers at \(4.5\) and
+\(5.5\ \mathrm{m}\).
+
+This explains why a connected cell-center plot can make the segment nearest
+the flat bottom appear to have a different slope. The intended continuous
+geometry has one bank slope; the apparent change comes from cell-centered
+sampling.
+
+Grid refinement reduces the dimensions of the bed steps and produces a finer
+approximation of the continuous trapezoid.
+
+
+\section{Part 3 Numerical Method}
+
+
+\subsection{HLL Fluxes}
+
+The physical \(x\)-flux is
+
+\[
+\mathbf{F}(\mathbf{U})
+=
+\begin{bmatrix}
+hu\\
+hu^2+\frac{1}{2}gh^2\\
+huv
+\end{bmatrix}.
+\]
+
+The physical \(y\)-flux is
+
+\[
+\mathbf{G}(\mathbf{U})
+=
+\begin{bmatrix}
+hv\\
+huv\\
+hv^2+\frac{1}{2}gh^2
+\end{bmatrix}.
+\]
+
+The HLL wave-speed estimates in the \(x\)-direction use
+
+\[
+s_L
+=
+\min
+\left(
+u_L-\sqrt{gh_L},
+u_R-\sqrt{gh_R}
+\right),
+\]
+
+\[
+s_R
+=
+\max
+\left(
+u_L+\sqrt{gh_L},
+u_R+\sqrt{gh_R}
+\right).
+\]
+
+The corresponding formulas in the \(y\)-direction use \(v\).
+
+The HLL Riemann solver itself remains the same basic solver used by the
+rectangular implementations.
+
+
+\subsection{Need for Well Balancing}
+
+A lake-at-rest state satisfies
+
+\[
+u=v=0,
+\qquad
+\eta=h+z_b=\text{constant}.
+\]
+
+For this state, hydrostatic pressure fluxes and the bed-slope source must
+cancel.
+
+Naively combining ordinary HLL fluxes with separately centered \(x\)- and
+\(y\)-bed gradients can produce artificial flow over nonuniform topography.
+Part 3 instead uses hydrostatic reconstruction.
+
+
+\subsection{Hydrostatic Reconstruction}
+
+At a face between two cells,
+
+\[
+\eta_L=h_L+z_L,
+\qquad
+\eta_R=h_R+z_R.
+\]
+
+The face reference bed is
+
+\[
+z_f
+=
+\max(z_L,z_R).
+\]
+
+The reconstructed depths are
+
+\[
+h_L^*
+=
+\max(0,\eta_L-z_f),
+\]
+
+\[
+h_R^*
+=
+\max(0,\eta_R-z_f).
+\]
+
+The reconstructed momenta retain the original velocities:
+
+\[
+(hu)_L^*
+=
+(hu)_L
+\frac{h_L^*}{h_L},
+\qquad
+(hv)_L^*
+=
+(hv)_L
+\frac{h_L^*}{h_L},
+\]
+
+with corresponding right-state expressions. Safe-depth division is used in
+the implementation.
+
+The HLL flux is evaluated from the reconstructed states.
+
+
+\subsection{Hydrostatic Pressure Corrections}
+
+At an \(x\)-face, the flux used by the cell on the left is
+
+\[
+\mathbf{F}_L
+=
+\mathbf{F}_{\mathrm{HLL}}
+\left(
+\mathbf{U}_L^*,
+\mathbf{U}_R^*
+\right)
++
+\begin{bmatrix}
+0\\
+\frac{g}{2}
+\left(
+h_L^2-(h_L^*)^2
+\right)\\
+0
+\end{bmatrix}.
+\]
+
+The flux used by the cell on the right is
+
+\[
+\mathbf{F}_R
+=
+\mathbf{F}_{\mathrm{HLL}}
+\left(
+\mathbf{U}_L^*,
+\mathbf{U}_R^*
+\right)
++
+\begin{bmatrix}
+0\\
+\frac{g}{2}
+\left(
+h_R^2-(h_R^*)^2
+\right)\\
+0
+\end{bmatrix}.
+\]
+
+At a \(y\)-face, the analogous pressure correction acts on the
+cross-channel momentum component.
+
+This treatment incorporates the bed source into the face update. The separate
+rectangular-solver source
+
+\[
+ghS_0
+\]
+
+is not additionally applied in Part 3, because doing so would count the
+longitudinal bed effect twice.
+
+
+\subsection{Manning Source}
+
+Hydrostatic reconstruction changes the bed treatment but does not replace
+Manning friction. After the flux divergence is calculated, the same local
+friction expressions are applied using the physical Manning field.
+
+
+\subsection{SSP-RK2 Time Integration}
+
+The time integration remains the two-stage SSP-RK2 method.
+
+First stage:
+
+\[
+\mathbf{U}^{(1)}
+=
+\mathbf{U}^{n}
++
+\Delta t
+\mathcal{L}
+\left(
+\mathbf{U}^{n}
+\right).
+\]
+
+Second stage:
+
+\[
+\mathbf{U}^{n+1}
+=
+\frac{1}{2}\mathbf{U}^{n}
++
+\frac{1}{2}
+\left[
+\mathbf{U}^{(1)}
++
+\Delta t
+\mathcal{L}
+\left(
+\mathbf{U}^{(1)}
+\right)
+\right].
+\]
+
+Boundary conditions are applied before each spatial-operator evaluation and
+after the accepted update.
+
+
+\subsection{CFL Time Step}
+
+The unsplit two-dimensional CFL measure remains
+
+\[
+\frac{1}{\Delta t_{\mathrm{wave}}}
+=
+\max_{i,j}
+\left[
+\frac{
+|u|+\sqrt{gh}
+}{
+\Delta x
+}
++
+\frac{
+|v|+\sqrt{gh}
+}{
+\Delta y
+}
+\right].
+\]
+
+The numerical time step is
+
+\[
+\Delta t
+=
+\frac{\mathrm{CFL}}{
+\displaystyle
+\max_{i,j}
+\left[
+\frac{
+|u|+\sqrt{gh}
+}{
+\Delta x
+}
++
+\frac{
+|v|+\sqrt{gh}
+}{
+\Delta y
+}
+\right]
+}.
+\]
+
+The final step is shortened when necessary so the calculation ends at the
+configured physical time.
+
+
+\subsection{Physical-State Checks}
+
+After each SSP-RK2 stage, the solver checks physical cells for:
+
+\begin{itemize}
+    \item Nonfinite values.
+    \item Depth at or below the configured \(h_{\min}\).
+\end{itemize}
+
+Part 3 performs no depth repair. A nearly dry cell is treated as an error
+because this version is restricted to fully wet flow.
+
+
+\section{Part 4 Wetting-and-Drying Numerical Method}
+
+Part 4 retains the Part 3 trapezoidal bed, hydrostatic reconstruction, HLL
+flux framework, state ordering, and Cartesian finite-volume grid. It replaces
+the fully wet depth safeguard with a conservative shoreline treatment.
+
+
+\subsection{Wet/Dry Controls}
+
+Part 4 separates three controls:
+
+\begin{description}
+    \item[\texttt{dry\_depth}]
+    Cells at or below this depth are normalized to the exact dry state.
+
+    \item[\texttt{velocity\_depth}]
+    A separate denominator floor used for wet-cell velocity division and
+    shallow source-term evaluation. It does not independently classify a
+    cell as dry.
+
+    \item[\texttt{negative\_depth\_tolerance}]
+    Roundoff-scale negative depths within this tolerance are normalized to
+    zero. A more negative depth is rejected as a physical-state failure.
+\end{description}
+
+The current cases normally use
+
+\[
+h_{\mathrm{dry}}=10^{-6}\ \mathrm{m},
+\qquad
+h_{\mathrm{velocity}}=10^{-5}\ \mathrm{m},
+\qquad
+\epsilon_{h^-}=10^{-12}\ \mathrm{m}.
+\]
+
+
+\subsection{Exact Dry States}
+
+Cells at or below the dry threshold are set to
+
+\[
+h=hu=hv=0.
+\]
+
+The associated signed volume adjustment is accumulated explicitly. This
+small numerical correction is reported separately and is included in the
+corrected conservation accounting rather than being hidden.
+
+
+\subsection{Wet/Dry Hydrostatic Reconstruction}
+
+Part 4 uses the same face reference bed and reconstructed-depth formulas as
+Part 3. Reconstructed momenta retain the original velocity only where the
+corresponding reconstructed depth is wet. A reconstructed dry state is set
+exactly to zero. A face with dry states on both sides receives zero HLL flux.
+
+This preserves the lake-at-rest balance while allowing the water surface to
+intersect the trapezoidal staircase banks.
+
+
+\subsection{Positivity-Preserving Draining Limiter}
+
+The raw HLL face fluxes are limited using the amount of water available in
+the donor cell. One limiter factor scales all conservative components of an
+outgoing face flux, preserving the connection between mass and momentum.
+Hydrostatic pressure corrections are not scaled as transported fluxes.
+
+The limiter prevents a cell from exporting more water during one time step
+than it contains. Incoming neighboring fluxes can still rewet a dry cell.
+
+
+\subsection{Analytic Manning Split}
+
+Part 4 applies Manning friction analytically in a Strang-split sequence: a
+half friction step, the conservative SSP-RK2 update, and a second half
+friction step. This avoids an unstable explicit friction decrement in very
+shallow wet cells and preserves zero dry-cell momentum.
+
+
+\subsection{Part 4 CFL Interpretation}
+
+The adaptive time step remains controlled by grid spacing and the current
+wet-cell advection and gravity-wave speeds. The configured simulation end time
+does not determine the CFL time step. It specifies the physical time to which
+the calculation advances. The last accepted step is shortened to end exactly
+at that time.
+
+Reducing the CFL number or refining the grid normally increases the number of
+accepted steps required to reach the same physical time. Therefore a refined
+run takes longer in wall-clock time without representing a later physical
+time.
+
+For the same grid and instantaneous state,
+
+\[
+\Delta t_{\mathrm{CFL}=0.2}
+=
+\frac{1}{2}
+\Delta t_{\mathrm{CFL}=0.4}.
+\]
+
+The 600 s baseline and reduced-CFL cases required 32667 and 65331 accepted
+steps, respectively. Their representative average time steps were
+$0.0183672\ \mathrm{s}$ and $0.0091840\ \mathrm{s}$. The final stored time
+step should not be used for this comparison because it may be shortened only
+to land exactly on the configured end time.
+
+
+\section{Part 3 Flow Modes}
+
+
+\subsection{\texttt{still\_water} Mode}
+
+Still-water mode requires:
+
+\begin{itemize}
+    \item \texttt{discharge\_per\_width = 0.0}.
+    \item A prescribed initial water-surface elevation.
+    \item Sufficient water-surface elevation to keep all cells wet.
+\end{itemize}
+
+The initial state is
+
+\[
+h(x,y)
+=
+\eta_0-z_b(x,y),
+\]
+
+\[
+hu=0,
+\qquad
+hv=0.
+\]
+
+The same water-surface elevation is prescribed at the upstream and downstream
+boundaries. Reflective side boundaries impose no normal flow.
+
+
+\subsection{\texttt{discharge} Mode}
+
+Discharge mode requires:
+
+\begin{itemize}
+    \item Positive discharge per unit width \(q\).
+    \item Initial centerline depth.
+    \item Downstream centerline depth.
+    \item Depths greater than the bank height plus \(h_{\min}\).
+\end{itemize}
+
+
+\subsubsection{Initial Condition}
+
+The initial cross-channel water surface is level. Local initial depth is
+
+\[
+h(y)
+=
+h_{\mathrm{center,initial}}
+-
+z_{\mathrm{cross}}(y).
+\]
+
+Momentum is initialized as
+
+\[
+hu=q,
+\qquad
+hv=0.
+\]
+
+Therefore,
+
+\[
+u(y)
+=
+\frac{q}{h(y)}.
+\]
+
+The initial velocity is constant along \(x\), but it is not constant across
+\(y\). Shallower bank cells initially have greater downstream velocity than
+the deeper center cells.
+
+
+\subsubsection{Upstream Boundary}
+
+The upstream boundary:
+
+\begin{itemize}
+    \item Extrapolates the interior water-surface elevation.
+    \item Prescribes \(hu=q\).
+    \item Prescribes \(hv=0\).
+\end{itemize}
+
+
+\subsubsection{Downstream Boundary}
+
+The downstream boundary:
+
+\begin{itemize}
+    \item Prescribes a level cross-channel water surface.
+    \item Uses the configured downstream centerline depth.
+    \item Extrapolates downstream and cross-channel momentum.
+\end{itemize}
+
+
+\subsubsection{Side Boundaries}
+
+The side walls are reflective slip walls:
+
+\begin{itemize}
+    \item Depth is mirrored.
+    \item Downstream momentum is mirrored.
+    \item Cross-channel momentum changes sign.
+    \item Bed elevation is mirrored into side ghost cells.
+\end{itemize}
+
+
+\subsection{Entrance Adjustment}
+
+The discharge-mode initial state is not an exact developed equilibrium of the
+trapezoidal channel.
+
+When time integration begins, gravity, pressure, friction, and the open
+boundaries reorganize the initial field. A spatial adjustment region can form
+near the upstream boundary.
+
+A final velocity change over approximately the first portion of the channel
+does not necessarily mean the solution remains transient. If state residuals
+are small, this feature can be a steady entrance region produced by the
+boundary and initial-state formulation.
+
+
+\section{Manning-Roughness Regions}
+
+The physical Manning field begins with a base value. Ordered rectangular
+regions are then applied using cell-center coordinates.
+
+One region is configured as:
+
+\begin{verbatim}
+[roughness]
+base_manning_n = 0.030
+
+[[roughness.regions]]
+name = "central_patch"
+manning_n = 0.060
+x_limits = [80.0, 130.0]
+y_limits = [5.0, 15.0]
+\end{verbatim}
+
+Multiple regions are configured as:
+
+\begin{verbatim}
+[roughness]
+base_manning_n = 0.030
+
+[[roughness.regions]]
+name = "lower_patch"
+manning_n = 0.055
+x_limits = [60.0, 120.0]
+y_limits = [2.0, 10.0]
+
+[[roughness.regions]]
+name = "upper_patch"
+manning_n = 0.080
+x_limits = [90.0, 150.0]
+y_limits = [8.0, 18.0]
+\end{verbatim}
+
+Regions are applied in listed order. A later entry controls any overlap.
+
+The solver stores:
+
+\begin{itemize}
+    \item Final physical Manning field.
+    \item Final integer controlling-region ID.
+    \item Ordered region names.
+    \item Regional Manning values.
+    \item Regional coordinate limits.
+\end{itemize}
+
+The physical Manning field is used in the friction source. Region IDs are used
+for metadata, compatibility checks, and plotting boundaries.
+
+
+\subsection{Interpreting Roughness Effects}
+
+The longitudinal bed slope drives the entire channel, while each roughness
+region affects only a localized area. Consequently, roughness-induced changes
+may appear small on a color scale controlled by the complete gravity-driven
+velocity range.
+
+The bed-slope acceleration is not caused simply by having more water mass in
+the channel center. The local response depends on depth, velocity, pressure
+gradients, and Manning friction.
+
+A useful future comparison is
+
+\[
+\Delta u
+=
+u_{\mathrm{patch}}
+-
+u_{\mathrm{uniform}},
+\]
+
+where both cases use identical geometry, grid, discharge, boundary controls,
+and simulation time. This removes much of the background flow and isolates
+the patch response.
+
+
+\section{Configuration System}
+
+Part 3 configurations use the sections:
+
+\begin{verbatim}
+[simulation]
+[domain]
+[geometry]
+[flow]
+[roughness]
+[numerics]
+[output]
+[checkpoint]
+\end{verbatim}
+
+
+\subsection{Configuration Dataclasses}
+
+\begin{description}
+
+    \item[\texttt{SimulationSettings}]
+    Stores the case name.
+
+    \item[\texttt{DomainConfig}]
+    Stores channel length, total width, grid dimensions, longitudinal slope,
+    and upstream centerline bed elevation.
+
+    \item[\texttt{GeometryConfig}]
+    Stores bottom width and bank height. Bank run and side slope are computed
+    from total width.
+
+    \item[\texttt{FlowConfig}]
+    Stores flow mode, gravity, discharge, and the mode-specific elevation or
+    depth controls.
+
+    \item[\texttt{RoughnessRegionConfig}]
+    Stores one named rectangular roughness region.
+
+    \item[\texttt{RoughnessConfig}]
+    Stores the base Manning value and ordered regions.
+
+    \item[\texttt{NumericsConfig}]
+    Stores CFL number, end time, maximum steps, \(h_{\min}\), and diagnostic
+    cadence.
+
+    \item[\texttt{OutputConfig}]
+    Stores the output directory, summary control, result-saving control,
+    history control, and history interval.
+
+    \item[\texttt{CheckpointConfig}]
+    Stores checkpoint enabling, interval, retention, and interruption-saving
+    behavior.
+
+    \item[\texttt{SimulationConfig}]
+    Combines the complete validated configuration.
+
+\end{description}
+
+\subsection{Geometry Validation}
+
+The loader requires:
+
+\begin{itemize}
+    \item Positive total width.
+    \item Positive bottom width.
+    \item Bottom width smaller than total width.
+    \item Positive bank height.
+    \item Positive bank run.
+    \item Positive side slope.
+\end{itemize}
+
+
+\subsection{Flow Validation}
+
+For \texttt{still\_water}, the loader requires:
+
+\begin{itemize}
+    \item Zero discharge.
+    \item Initial water-surface elevation.
+    \item No discharge-mode depth controls.
+    \item A water surface above the highest bank crest by more than
+    \(h_{\min}\).
+\end{itemize}
+
+For \texttt{discharge}, the loader requires:
+
+\begin{itemize}
+    \item Positive discharge.
+    \item Initial centerline depth.
+    \item Downstream centerline depth.
+    \item No still-water elevation control.
+    \item Fully wet initial and downstream cross-sections.
+\end{itemize}
+
+
+\section{Part 3 Python Modules}
+
+
+\subsection{\texttt{shallow\_water.py}}
+
+The main entry point:
+
+\begin{itemize}
+    \item Parses command-line arguments.
+    \item Resolves paths from \texttt{part3\_scripts}.
+    \item Loads and validates the selected TOML file.
+    \item Applies command-line output overrides.
+    \item Constructs the grid, bed, roughness, and metadata.
+    \item Starts a new run or loads a compatible restart.
+    \item Calls \texttt{run\_simulation()}.
+    \item Writes periodic or interruption checkpoints.
+    \item Saves the completed result.
+    \item Displays the summary figure when enabled.
+\end{itemize}
+
+
+\subsubsection{Command-Line Options}
+
+\begin{description}
+
+    \item[\texttt{--config PATH}]
+    Selects a TOML configuration. The default is
+    \texttt{configs/default\_trap.toml}.
+
+    \item[\texttt{--restart CHECKPOINT}]
+    Restarts from a compatible Part 3 checkpoint.
+
+    \item[\texttt{--no-summary}]
+    Suppresses the post-simulation summary figure.
+
+    \item[\texttt{--save-history}]
+    Enables full-field history even if the TOML file disables it.
+
+    \item[\texttt{--no-save}]
+    Prevents completed final-result saving. Checkpoint controls remain
+    independent.
+
+    \item[\texttt{--output PATH}]
+    Overrides only the completed result path.
+
+\end{description}
+
+
+\subsection{\texttt{configuration.py}}
+
+This module:
+
+\begin{itemize}
+    \item Reads TOML using \texttt{tomllib}.
+    \item Builds immutable configuration dataclasses.
+    \item Rejects unknown sections and settings.
+    \item Validates geometry and flow-mode consistency.
+    \item Validates complete wetness.
+    \item Validates roughness regions.
+    \item Validates numerical, output, and checkpoint controls.
+\end{itemize}
+
+
+\subsection{\texttt{solver.py}}
+
+This module contains:
+
+\begin{itemize}
+    \item Trapezoidal bed construction.
+    \item Roughness-field construction.
+    \item Initial conditions.
+    \item Boundary conditions.
+    \item Conservative-to-primitive conversion.
+    \item Physical fluxes.
+    \item HLL fluxes.
+    \item Hydrostatic reconstruction.
+    \item Hydrostatic pressure corrections.
+    \item Manning friction.
+    \item SSP-RK2 integration.
+    \item CFL calculation.
+    \item Physical-state checks.
+    \item Diagnostics and residuals.
+    \item History sampling.
+    \item Checkpoint-state capture.
+    \item Main time-marching loop.
+\end{itemize}
+
+
+\subsection{\texttt{plotting.py}}
+
+This module contains:
+
+\begin{itemize}
+    \item Conservative-state conversion for plotting.
+    \item The four-panel summary figure.
+    \item The four-panel physical-field figure.
+    \item Finite-volume block views.
+    \item Roughness-boundary construction.
+    \item Depth and speed animations.
+    \item Residual-history animation.
+\end{itemize}
+
+
+\subsection{\texttt{view\_results.py}}
+
+This module:
+
+\begin{itemize}
+    \item Loads a completed Part 3 result without rerunning the solver.
+    \item Rejects incompatible result formats.
+    \item Validates array dimensions and histories.
+    \item Prints a concise result summary.
+    \item Dispatches to static plots or animations.
+\end{itemize}
+
+The Part 3 viewer intentionally rejects Part 2 results so trapezoidal metadata
+cannot be silently misinterpreted.
+
+
+\section{Diagnostics and Residuals}
+
+
+\subsection{Flow Diagnostics}
+
+The diagnostic history includes:
+
+\begin{itemize}
+    \item Minimum and maximum depth.
+    \item Maximum velocity magnitude.
+    \item Mean depth.
+    \item Mean downstream velocity.
+    \item Inflow and outflow discharge.
+    \item Total water volume.
+    \item Cumulative mass-balance residual.
+\end{itemize}
+
+
+\subsection{State Residuals}
+
+After an accepted complete SSP-RK2 step,
+
+\[
+R_h
+=
+\frac{
+\max_{i,j}
+\left|
+h_{i,j}^{n+1}-h_{i,j}^{n}
+\right|
+}{
+\Delta t
+},
+\]
+
+\[
+R_{hu}
+=
+\frac{
+\max_{i,j}
+\left|
+(hu)_{i,j}^{n+1}-(hu)_{i,j}^{n}
+\right|
+}{
+\Delta t
+},
+\]
+
+\[
+R_{hv}
+=
+\frac{
+\max_{i,j}
+\left|
+(hv)_{i,j}^{n+1}-(hv)_{i,j}^{n}
+\right|
+}{
+\Delta t
+}.
+\]
+
+Only physical cells are included. Ghost cells are excluded.
+
+The units are
+
+\[
+[R_h]
+=
+\mathrm{m/s},
+\]
+
+\[
+[R_{hu}]
+=
+[R_{hv}]
+=
+\mathrm{m^2/s^2}.
+\]
+
+
+\subsection{Discharge Imbalance}
+
+\[
+R_Q
+=
+\left|
+Q_{\mathrm{in}}
+-
+Q_{\mathrm{out}}
+\right|,
+\]
+
+with units of \(\mathrm{m^3/s}\).
+
+
+\subsection{Cumulative Mass Residual}
+
+\[
+R_M(t)
+=
+V(t)-V(0)
+-
+\int_0^t
+\left(
+Q_{\mathrm{in}}
+-
+Q_{\mathrm{out}}
+\right)
+\,dt.
+\]
+
+The state residuals indicate whether the solution is still changing. The
+cumulative mass residual indicates whether storage change agrees with the
+integrated boundary flux.
+
+A nonzero discharge imbalance can be physically consistent with a transient
+storage change while the cumulative mass residual remains nearly zero.
+
+
+\section{History Recording}
+
+When full-field history is disabled:
+
+\begin{itemize}
+    \item Only the final physical state is retained.
+    \item Lightweight diagnostics are retained.
+    \item State-residual histories are retained.
+\end{itemize}
+
+When full-field history is enabled:
+
+\begin{itemize}
+    \item Snapshots are recorded at configured physical-time intervals.
+    \item Initial and final states are included.
+    \item Stored snapshots are interpolated only for output.
+    \item Interpolation does not alter the numerical time step or solution.
+    \item Animation frames are created after the simulation.
+\end{itemize}
+
+
+\section{Result Storage}
+
+Completed results are stored in compressed NumPy archives without object
+arrays.
+
+A Part 3 result contains:
+
+\begin{itemize}
+    \item Format and case identifiers.
+    \item Source configuration filename.
+    \item Cell-center coordinates.
+    \item Two-dimensional bed.
+    \item Physical roughness field.
+    \item Roughness region-ID field.
+    \item Final conservative state.
+    \item Final time and step count.
+    \item Runtime.
+    \item Diagnostic histories.
+    \item State-residual histories.
+    \item Cumulative mass-residual history.
+    \item Optional solution snapshots.
+    \item Domain and grid parameters.
+    \item Trapezoidal geometry metadata.
+    \item Flow mode and boundary controls.
+    \item Ordered roughness metadata.
+    \item Numerical settings.
+\end{itemize}
+
+Mode-specific values that do not apply are stored as numeric NaN scalars
+rather than Python objects. The viewer converts these back to absent optional
+values.
+
+
+\section{Checkpointing and Restart}
+
+Checkpoints are captured only after accepted complete SSP-RK2 steps.
+
+A checkpoint contains:
+
+\begin{itemize}
+    \item Latest physical state.
+    \item Initial state and volume.
+    \item Cumulative boundary-volume contribution.
+    \item Most recent time step and boundary discharges.
+    \item Diagnostic histories.
+    \item Residual histories.
+    \item Optional solution history.
+    \item History and checkpoint scheduling information.
+    \item Complete Part 3 geometry, flow, grid, bed, and roughness metadata.
+\end{itemize}
+
+Checkpoint writes are atomic.
+
+When
+
+\begin{verbatim}
+keep_all = false
+\end{verbatim}
+
+the solver replaces:
+
+\begin{verbatim}
+output/<case_name>/checkpoints/latest_checkpoint.npz
+\end{verbatim}
+
+When
+
+\begin{verbatim}
+keep_all = true
+\end{verbatim}
+
+time-labeled checkpoint files are retained.
+
+Restart compatibility checks include:
+
+\begin{itemize}
+    \item Part 3 checkpoint format.
+    \item Case name.
+    \item Grid dimensions.
+    \item Channel dimensions.
+    \item Bed slope and upstream bed elevation.
+    \item Geometry type.
+    \item Bottom width, bank height, bank run, and side slope.
+    \item Constructed two-dimensional bed.
+    \item Flow mode and mode-specific controls.
+    \item Gravity and discharge.
+    \item Minimum-depth safeguard.
+    \item Ordered roughness definition.
+    \item Final region-ID field.
+    \item Constructed Manning field.
+\end{itemize}
+
+Part 2 checkpoints are intentionally incompatible with Part 3.
+
+
+\section{Visualization}
+
+
+\subsection{Summary Figure}
+
+The health-check figure contains:
+
+\begin{itemize}
+    \item Centerline bed and water-surface elevation.
+    \item Centerline water depth.
+    \item Centerline downstream velocity.
+    \item Cumulative mass-balance residual.
+\end{itemize}
+
+
+\subsection{Two-Dimensional Field Figure}
+
+The physical-results figure contains:
+
+\begin{itemize}
+    \item Downstream velocity \(u\).
+    \item Water depth \(h\).
+    \item Cross-channel velocity \(v\).
+    \item Velocity magnitude
+    \[
+    |\mathbf{V}|
+    =
+    \sqrt{u^2+v^2}
+    \]
+    with velocity arrows.
+\end{itemize}
+
+Cross-channel velocity uses a diverging colormap centered at zero. If it is
+identically zero, a small fallback range prevents a singular color scale.
+
+Quiver arrows use the actual \(u\) and \(v\) components. Cross-channel
+velocity is not exaggerated.
+
+The current \(20\)-row grid displays arrows on every physical row. Larger
+grids are subsampled to approximately \(16\) rows and at most approximately
+\(40\) columns.
+
+
+\subsection{Three-Dimensional Finite-Volume Views}
+
+Part 3 does not display the bed as a smooth connected surface.
+
+The \texttt{surface-3d} view displays:
+
+\begin{itemize}
+    \item One rectangular bed block per finite-volume cell.
+    \item One translucent water column per cell.
+    \item Each water column extending from \(z_b\) to
+    \(\eta=z_b+h\).
+    \item Water depth represented by color.
+    \item Optional block-edge lines.
+\end{itemize}
+
+The \texttt{roughness-3d} view displays:
+
+\begin{itemize}
+    \item One rectangular bed block per finite-volume cell.
+    \item Bed elevation as physical height.
+    \item Manning roughness as block color.
+    \item Optional block-edge lines.
+\end{itemize}
+
+The lower base of the brown bed blocks is a display datum only. The top of
+each block is the stored physical bed elevation.
+
+The vertical display aspect is exaggerated because the channel is much longer
+than its vertical relief. This affects only the visual aspect ratio and does
+not alter elevations.
+
+The block view makes clear that:
+
+\begin{itemize}
+    \item Computational cells are rectangular.
+    \item Bed elevation is piecewise constant in each cell.
+    \item The trapezoidal bank is represented as a staircase.
+    \item Grid refinement reduces the dimensions of those steps.
+\end{itemize}
+
+Rendering is slower than a smooth surface because thousands of block faces
+must be drawn.
+
+
+\subsection{Animations}
+
+The viewer supports:
+
+\begin{itemize}
+    \item Water-depth animation.
+    \item Velocity-magnitude animation.
+    \item Residual-history animation.
+\end{itemize}
+
+Field animations require stored full-field history.
+
+Residual animation displays:
+
+\begin{enumerate}
+    \item \(R_h\), \(R_{hu}\), and \(R_{hv}\) on a logarithmic axis.
+    \item \(R_Q\) on a logarithmic axis.
+    \item Cumulative mass residual on a linear axis.
+\end{enumerate}
+
+Nonpositive residuals are replaced only in temporary plotting copies. Saved
+values remain unchanged.
+
+
+\subsection{Color Scales}
+
+Static field plots calculate color limits from the final state.
+
+Animations calculate one fixed color range from all stored snapshots so the
+scale does not jump between frames.
+
+Therefore, the same final value may appear with a different color in a static
+plot and an animation. Colorbar values should be used for comparison.
+
+
+\subsection{Saving Figures and Animations}
+
+The solver stores numerical results rather than rendered media files.
+
+Static figures can be saved manually using the Matplotlib figure-window save
+button. Typical formats include PNG, PDF, and SVG.
+
+The retained Part 3 viewer displays animations interactively but does not
+automatically export GIF or MP4 files. Part 4 adds automatic export, as
+described later in this document.
+
+The Part 3 case-specific \texttt{animations/} directory remains available for
+manually saved media. Part 4 uses the corresponding directory for automatic
+animation export.
+
+
+\section{Part 3 Commands}
+
+
+\subsection{Run the Default Case}
+
+From inside \texttt{part3\_scripts}:
+
+\begin{verbatim}
+python shallow_water.py
+\end{verbatim}
+
+With no arguments, the program:
+
+\begin{itemize}
+    \item Reads \texttt{configs/default\_trap.toml}.
+    \item Uses the case name \texttt{default\_trap}.
+    \item Runs the configured simulation.
+    \item Saves the completed result.
+    \item Writes configured checkpoints.
+    \item Displays the summary figure.
+\end{itemize}
+
+
+\subsection{Select a Configuration}
+
+\begin{verbatim}
+python shallow_water.py \
+    --config configs/at_rest_trap.toml
+\end{verbatim}
+
+\begin{verbatim}
+python shallow_water.py \
+    --config configs/double_patch_trap.toml
+\end{verbatim}
+
+
+\subsection{Run Without the Summary}
+
+\begin{verbatim}
+python shallow_water.py \
+    --config configs/default_trap.toml \
+    --no-summary
+\end{verbatim}
+
+
+\subsection{Run Without a Final Result}
+
+\begin{verbatim}
+python shallow_water.py \
+    --config configs/default_trap.toml \
+    --no-save
+\end{verbatim}
+
+Checkpoint settings remain controlled by the TOML file.
+
+
+\subsection{Override the Result Filename}
+
+\begin{verbatim}
+python shallow_water.py \
+    --config configs/default_trap.toml \
+    --output output/default_trap/custom_result.npz
+\end{verbatim}
+
+The \texttt{--output} option is not required. It changes only the completed
+result path.
+
+
+\subsection{Restart}
+
+\begin{verbatim}
+python shallow_water.py \
+    --config configs/default_trap.toml \
+    --restart output/default_trap/checkpoints/<checkpoint_file>.npz
+\end{verbatim}
+
+The configured end time must not be earlier than the checkpoint time.
+
+
+\subsection{View Static Results}
+
+\begin{verbatim}
+python view_results.py \
+    output/default_trap/final_result.npz \
+    --plot summary
+\end{verbatim}
+
+\begin{verbatim}
+python view_results.py \
+    output/default_trap/final_result.npz \
+    --plot fields
+\end{verbatim}
+
+\begin{verbatim}
+python view_results.py \
+    output/default_trap/final_result.npz \
+    --plot surface-3d
+\end{verbatim}
+
+\begin{verbatim}
+python view_results.py \
+    output/default_trap/final_result.npz \
+    --plot roughness-3d
+\end{verbatim}
+
+
+\subsection{View Animations}
+
+\begin{verbatim}
+python view_results.py \
+    output/default_trap/final_result.npz \
+    --animate depth
+\end{verbatim}
+
+\begin{verbatim}
+python view_results.py \
+    output/default_trap/final_result.npz \
+    --animate speed
+\end{verbatim}
+
+\begin{verbatim}
+python view_results.py \
+    output/default_trap/final_result.npz \
+    --animate residuals
+\end{verbatim}
+
+
+\subsection{Viewer Options}
+
+\begin{description}
+
+    \item[\texttt{--no-wireframe}]
+    Hides cell-edge lines in three-dimensional block views. It does not
+    restore smooth surfaces.
+
+    \item[\texttt{--frame-interval MILLISECONDS}]
+    Sets animation delay. The default is \(100\) milliseconds.
+
+    \item[\texttt{--no-repeat}]
+    Plays an animation once.
+
+\end{description}
+
+The \texttt{--plot} and \texttt{--animate} options are mutually exclusive. If
+neither is supplied, the summary plot is displayed.
+
+
+\section{Case-Based Output Structure}
+
+Part 3 results are organized as:
+
+\begin{verbatim}
+part3_scripts/
+    output/
+        at_rest_trap/
+            final_result.npz
+            checkpoints/
+            animations/
+        default_trap/
+            final_result.npz
+            checkpoints/
+            animations/
+        double_patch_trap/
+            final_result.npz
+            checkpoints/
+            animations/
+\end{verbatim}
+
+
+\section{Verification Cases}
+
+
+\subsection{Lake at Rest}
+
+The \texttt{at\_rest\_trap} configuration tests:
+
+\begin{itemize}
+    \item Nonzero longitudinal bed slope.
+    \item Nonuniform cross-channel bed.
+    \item Constant water-surface elevation.
+    \item Zero momentum.
+    \item Well-balanced face reconstruction.
+    \item Reflective bank boundaries.
+    \item Open-end stationary-water boundaries.
+\end{itemize}
+
+Observed velocities and state changes were approximately on the order of
+\(10^{-15}\), consistent with floating-point roundoff.
+
+Automatic plotting scales can make these values appear visually dramatic even
+though they are numerically negligible.
+
+
+\subsection{Single-Patch Trapezoidal Case}
+
+The \texttt{default\_trap} configuration tests:
+
+\begin{itemize}
+    \item Discharge-mode initialization.
+    \item Trapezoidal geometry.
+    \item One increased-roughness region.
+    \item Inlet adjustment.
+    \item Two-dimensional velocity response.
+    \item Result and checkpoint storage.
+    \item Static plots and animations.
+\end{itemize}
+
+
+\subsection{Double-Patch Trapezoidal Case}
+
+The \texttt{double\_patch\_trap} configuration tests:
+
+\begin{itemize}
+    \item Multiple roughness regions.
+    \item Region overlap and later-region priority.
+    \item Roughness boundaries in two-dimensional plots.
+    \item Trapezoidal block visualization.
+    \item Checkpoint and restart behavior.
+\end{itemize}
+
+
+\section{Recommended Regression Quantities}
+
+For every major numerical change, record:
+
+\begin{itemize}
+    \item Final mean depth.
+    \item Final mean downstream velocity.
+    \item Minimum and maximum depth.
+    \item Maximum velocity magnitude.
+    \item Maximum \(|u|\) and \(|v|\).
+    \item Inflow and outflow discharge.
+    \item Total water volume.
+    \item Cumulative mass residual.
+    \item \(R_h\), \(R_{hu}\), \(R_{hv}\), and \(R_Q\).
+    \item Maximum state changes in \(h\), \(hu\), and \(hv\).
+\end{itemize}
+
+For lake-at-rest cases, also record:
+
+\begin{itemize}
+    \item Water-surface elevation range.
+    \item Maximum momentum magnitude.
+    \item Maximum absolute velocity.
+\end{itemize}
+
+
+\section{Part 4 Configuration, Modules, and Operation}
+
+This section records the controls and workflows added after the retained
+Part 3 material above.
+
+
+\subsection{Part 4 Configuration Sections}
+
+Part 4 TOML files use:
+
+\begin{verbatim}
+[simulation]
+[domain]
+[geometry]
+[flow]
+[roughness]
+[[roughness.regions]]
+[wetting_drying]
+[numerics]
+[output]
+[checkpoint]
+\end{verbatim}
+
+The new \texttt{WettingDryingConfig} stores three controls:
+
+\begin{itemize}
+    \item \texttt{dry\_depth};
+    \item \texttt{velocity\_depth}; and
+    \item \texttt{negative\_depth\_tolerance}.
+\end{itemize}
+
+The old Part 3 setting \texttt{[numerics].h\_min} is rejected by the Part 4
+loader so the three distinct purposes cannot be silently conflated.
+
+Part 4 no longer requires a completely wet cross-section. Still-water and
+discharge-mode water surfaces may intersect the banks as long as the
+configured controls create a valid wet portion of the channel.
+
+
+\subsection{Part 4 Flow Boundaries}
+
+At the upstream discharge boundary, the configured discharge per unit width
+is assigned only to wet ghost rows. Total imposed discharge therefore depends
+on the discrete wetted width rather than the complete bank-to-bank width.
+
+The initialized discharge state is not an exact developed trapezoidal-channel
+equilibrium. A strong entrance adjustment and corner extrema can remain near
+the upstream boundary. The presentation plots omit the first
+$25\ \mathrm{m}$, but saved arrays and diagnostics retain the complete
+domain. This is a display crop, not a numerical-domain change.
+
+The downstream boundary constructs a level water surface from the configured
+centerline depth and extrapolates momentum. Side boundaries remain reflective
+slip walls.
+
+
+\subsection{Part 4 Python Modules}
+
+The Part 4 directory retains the same module separation as Part 3:
+
+\begin{verbatim}
+part4_scripts/
+    shallow_water.py
+    configuration.py
+    solver.py
+    plotting.py
+    view_results.py
+    configs/
+    output/
+\end{verbatim}
+
+\texttt{shallow\_water.py} is the run and restart entry point. Its default
+configuration is:
+
+\begin{verbatim}
+configs/dramatic_patch_wet_dry.toml
+\end{verbatim}
+
+It supports \texttt{--config}, \texttt{--restart}, \texttt{--no-summary},
+\texttt{--save-history}, \texttt{--no-save}, and \texttt{--output}.
+
+\texttt{configuration.py} loads the TOML file, builds immutable configuration
+dataclasses, rejects unknown settings, and validates geometry, flow,
+wetting/drying, numerical, output, and checkpoint controls.
+
+\texttt{solver.py} contains wet/dry normalization, boundary states,
+wet/dry-aware HLL fluxes, hydrostatic reconstruction, the draining limiter,
+analytic Manning splitting, SSP-RK2 stepping, CFL selection, diagnostics,
+history interpolation, checkpoint capture, and time marching.
+
+\texttt{plotting.py} contains the summary, cropped fields, finite-volume 3D
+views, roughness boundaries, depth and speed animations, and residual
+animation.
+
+\texttt{view\_results.py} loads and validates a completed Part 4 result,
+prints its numerical summary, and creates static plots or interactive/saved
+animations without rerunning the solver. It intentionally rejects Part 3
+result formats.
+
+
+\subsection{Part 4 Diagnostics and Conservation}
+
+Part 4 adds wet and dry cell counts, minimum positive depth, wetted fraction,
+and cumulative exact-dry volume correction to the existing depth, velocity,
+boundary-discharge, volume, and state-residual histories.
+
+The instantaneous discharge imbalance
+
+\[
+R_Q=|Q_{\mathrm{in}}-Q_{\mathrm{out}}|
+\]
+
+is not by itself a conservation error. During filling or drawdown, unequal
+boundary discharges are physically consistent with changing storage.
+
+The corrected cumulative mass residual compares volume change with integrated
+boundary flux and the explicitly recorded dry-state normalization correction.
+A near-zero corrected residual can therefore demonstrate excellent
+conservation while $R_Q$ remains nonzero during a transient.
+
+
+\subsection{Part 4 Visualization}
+
+The Part 4 four-panel field figure displays downstream velocity, water depth,
+cross-channel velocity, and velocity magnitude with direction arrows.
+
+For presentation it shows $x\ge25\ \mathrm{m}$. Static velocity colors use
+the displayed wet-cell 1st--99th percentile range. Depth uses a displayed
+wet-cell 0--99th percentile range. Cross-channel velocity uses a symmetric
+percentile range centered at zero. Colorbar extensions disclose values beyond
+the displayed limits. These operations do not change the stored numerical
+values, and the quiver arrows use the actual velocity components.
+
+Depth and speed animations use the same presentation crop and one fixed scale
+calculated from all displayed history snapshots. Static and animated colors
+can differ because the static plot uses only the final state, while the
+animation uses the complete saved history.
+
+The \texttt{surface-3d} plot remains a qualitative verification that the
+finite-volume staircase bed, trapezoidal geometry, and wet water columns were
+assembled correctly. It is slow and visually dense on refined meshes. The 2D
+field figure is the preferred physical result; the 3D plot should be described
+as optional geometry verification.
+
+
+\subsection{Running Part 4}
+
+Run these commands from inside \texttt{part4\_scripts}.
+
+Run the default dramatic central-patch case:
+
+\begin{verbatim}
+python shallow_water.py
+\end{verbatim}
+
+Select a configuration:
+
+\begin{verbatim}
+python shallow_water.py \
+    --config configs/wide_multi_patch_wet_dry.toml
+\end{verbatim}
+
+Suppress the final summary or force history saving:
+
+\begin{verbatim}
+python shallow_water.py \
+    --config configs/wide_multi_patch_wet_dry.toml \
+    --no-summary
+
+python shallow_water.py \
+    --config configs/wide_multi_patch_wet_dry.toml \
+    --save-history
+\end{verbatim}
+
+Stop a run cleanly by pressing \texttt{Ctrl+C} once. When
+\texttt{save\_on\_interrupt=true}, the latest accepted complete time step is
+saved. Restart with the same compatible configuration:
+
+\begin{verbatim}
+python shallow_water.py \
+    --config configs/<case>.toml \
+    --restart output/<case>/checkpoints/latest_checkpoint.npz
+\end{verbatim}
+
+The configured end time may be increased, but the grid, geometry, flow,
+wet/dry, and roughness metadata must remain compatible.
+
+
+\subsection{Using \texttt{view\_results.py}}
+
+The saved Part 4 NPZ file is always the first argument. With no display option,
+the viewer opens the summary:
+
+\begin{verbatim}
+python view_results.py output/<case>/final_result.npz
+\end{verbatim}
+
+Static plots are:
+
+\begin{verbatim}
+python view_results.py output/<case>/final_result.npz --plot summary
+python view_results.py output/<case>/final_result.npz --plot fields
+python view_results.py output/<case>/final_result.npz --plot surface-3d
+python view_results.py output/<case>/final_result.npz --plot roughness-3d
+\end{verbatim}
+
+Use \texttt{--no-wireframe} with a 3D view to hide cell-edge lines. This does
+not replace the blocks with a smooth surface.
+
+Interactive animations are:
+
+\begin{verbatim}
+python view_results.py output/<case>/final_result.npz --animate depth
+python view_results.py output/<case>/final_result.npz --animate speed
+python view_results.py output/<case>/final_result.npz --animate residuals
+\end{verbatim}
+
+\texttt{--frame-interval MILLISECONDS} controls animation delay. The default
+100 ms corresponds to approximately 10 frames per second; 25 ms corresponds
+to approximately 40 frames per second. \texttt{--no-repeat} plays an
+interactive animation once.
+
+Save any animation by adding \texttt{--save-animation}:
+
+\begin{verbatim}
+python view_results.py output/<case>/final_result.npz \
+    --animate depth \
+    --save-animation output/<case>/animations/depth.gif
+
+python view_results.py output/<case>/final_result.npz \
+    --animate speed \
+    --save-animation output/<case>/animations/speed.gif
+
+python view_results.py output/<case>/final_result.npz \
+    --animate residuals \
+    --save-animation output/<case>/animations/residuals.gif
+\end{verbatim}
+
+GIF export uses Matplotlib's Pillow writer. MP4 uses the same command with an
+\texttt{.mp4} filename and requires FFmpeg. The viewer creates parent
+directories, refuses to overwrite an existing file, and saves instead of
+opening the interactive window.
+
+\texttt{--animation-dpi} controls exported pixel resolution. Higher DPI
+produces a sharper, larger file and takes longer to render; it does not change
+the numerical solution. The default is 120.
+
+
+\subsection{Part 4 Cases and Verification Roles}
+
+\begin{description}
+    \item[\texttt{at\_rest\_wet\_dry.toml}]
+    Partially wet lake-at-rest regression case.
+
+    \item[\texttt{dramatic\_patch\_wet\_dry.toml}]
+    Preferred physically interpretable central-patch case. Its roughness is
+    approximately symmetric about the longitudinal channel centerline.
+
+    \item[\texttt{double\_patch\_wet\_dry.toml}]
+    Moderate multiple-region integration case.
+
+    \item[\texttt{dramatic\_double\_patch\_wet\_dry.toml}]
+    Shallower, stronger two-patch stress case.
+
+    \item[\texttt{wide\_multi\_patch\_wet\_dry.toml}]
+    Development version of the widened-trapezoid drawdown case that
+    demonstrates moving shorelines, wetting, drying, and lateral diversion.
+    It is a numerical solver showcase, not a calibrated flood model.
+
+    \item[\texttt{wide\_multi\_patch\_balanced\_drawdown.toml}]
+    Archived $300\times180$, CFL $=0.4$, 600 s baseline. The completed result
+    originally recorded \texttt{wide\_multi\_patch\_wet\_dry.toml} as the
+    source filename. The renamed copy preserves the same numerical settings
+    while correcting outdated explanatory comments.
+
+    \item[\texttt{wide\_multi\_patch\_balanced\_drawdown\_refined.toml}]
+    Mesh-sensitivity case using $450\times270$ cells rather than the
+    baseline $300\times180$, with CFL $=0.4$ and the same 600 s end time.
+
+    \item[\texttt{wide\_multi\_patch\_balanced\_drawdown\_cfl020.toml}]
+    Time-step-sensitivity case retaining $300\times180$ cells and changing
+    only CFL from 0.4 to 0.2, with the same 600 s end time.
+
+    \item[\texttt{wide\_multi\_patch\_square\_long.toml}]
+    Long-duration high-resolution showcase using $1500\times225$ square
+    cells, CFL $=0.4$, and a 1200 s end time. Because both resolution and end
+    time differ from the baseline, it is not an isolated one-variable
+    sensitivity case.
+\end{description}
+
+The sensitivity cases must be compared at the same physical time. Two grid
+levels constitute a mesh-sensitivity check, not a formal observed convergence
+order. A formal order estimate requires at least three systematically related
+grids and a defined scalar error measure.
+
+
+\subsection{Quantitative Part 4 Verification Results}
+
+The partially wet lake-at-rest case used a $100\times40$ grid, CFL $=0.4$,
+and a 20 s end time. Its final maximum speed was
+$1.2915\times10^{-15}\ \mathrm{m/s}$, the absolute discharge imbalance was
+$1.3723\times10^{-15}\ \mathrm{m^3/s}$, and the corrected cumulative mass
+residual was $3.0365\times10^{-14}\ \mathrm{m^3}$. The wet-cell
+water-surface range was exactly zero in the saved result. Dry-cell depth and
+momentum were exactly zero, and all state residuals were at roundoff level.
+This verifies well balancing, stationary shorelines, exact dry states, and
+conservation for the retained lake-at-rest grid.
+
+The baseline and refined multi-patch results were compared at the same
+$600\ \mathrm{s}$ physical time. Refinement from $300\times180$ to
+$450\times270$ produced the following relative changes:
+
+\begin{center}
+\begin{tabular}{lr}
+\toprule
+Quantity & Relative change \\
+\midrule
+Domain volume & $0.686\%$ \\
+Wet-cell fraction & $0.584\%$ \\
+Maximum depth & $0.320\%$ \\
+Maximum speed & $7.517\%$ \\
+Inflow discharge & $0.180\%$ \\
+Outflow discharge & $0.131\%$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The integrated quantities changed by less than one percent, while the larger
+maximum-speed change shows that localized extrema remain grid-sensitive. The
+refined depth, downstream-momentum, and cross-channel-momentum residuals at
+600 s were approximately 76\%, 95\%, and 95\% smaller than their baseline
+values, respectively.
+
+Changing CFL from 0.4 to 0.2 on the same $300\times180$ grid produced the
+following relative changes at 600 s:
+
+\begin{center}
+\begin{tabular}{lr}
+\toprule
+Quantity & Relative change \\
+\midrule
+Domain volume & $0.000865\%$ \\
+Wet-cell fraction & $0.120\%$ \\
+Maximum depth & $0.000298\%$ \\
+Maximum speed & $0.0129\%$ \\
+Inflow discharge & $0.000052\%$ \\
+Outflow discharge & $0.00186\%$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+These small changes indicate low sensitivity to the selected stable time
+step. They do not prove spatial convergence.
+
+The long square-cell case used $1500\times225$ cells and reached
+$1200\ \mathrm{s}$ after 141084 accepted steps. Its discharge imbalance was
+$3.2177202494\times10^{-3}\ \mathrm{m^3/s}$, equal to $0.0511\%$ of inflow,
+and its corrected mass residual was
+$-1.7314505385\times10^{-10}\ \mathrm{m^3}$. The residual histories were still
+declining, so the result is described as approaching a steady endpoint rather
+than fully steady. The central single-patch case ended with discharge
+imbalance equal to $0.468\%$ of inflow and a corrected mass residual of
+$5.1102233556\times10^{-11}\ \mathrm{m^3}$.
+
+Across the evaluated cases, corrected cumulative mass residuals were
+approximately $10^{-14}$ to $10^{-10}\ \mathrm{m^3}$, or about $10^{-15}\%$
+to $10^{-11}\%$ of domain volume. A nonzero $R_Q$ during these runs therefore
+indicates continuing storage adjustment rather than loss of finite-volume
+mass conservation.
+
+
+\subsection{Saved-Result Comparison Utility}
+
+The standalone \texttt{compare\_results.py} utility prints final grid, CFL,
+physical time, step count, volume, wet fraction, maximum depth and speed,
+boundary discharges, state residuals, discharge imbalance, and corrected
+mass residual for two Part 4 NPZ files. The controlled sensitivity commands
+are:
+
+\begin{verbatim}
+python compare_results.py \
+    output/wide_multi_patch_balanced_drawdown/final_result.npz \
+    output/wide_multi_patch_balanced_drawdown_refined/final_result.npz
+
+python compare_results.py \
+    output/wide_multi_patch_balanced_drawdown/final_result.npz \
+    output/wide_multi_patch_balanced_drawdown_cfl020/final_result.npz
+\end{verbatim}
+
+The compared files must represent the same physical time. Percentage changes
+in nearly zero mass residuals are not meaningful; their absolute magnitudes
+and their normalization by total volume should be reported instead.
+
+
+\subsection{Multilevel Acceleration as Future Work}
+
+Conventional V- and W-cycle multigrid was not implemented because the present
+solver advances the nonlinear shallow-water equations explicitly in physical
+time with SSP-RK2 and does not construct the global algebraic error equation
+used by conventional multigrid. A multilevel extension would require
+nonlinear coarse-grid equations, conservative restriction and prolongation of
+$h$, $hu$, and $hv$, compatible bathymetry on every grid, and positivity- and
+well-balanced transfer across wet/dry interfaces.
+
+SSP-RK2 is not mathematically incompatible with every multilevel method. It
+could potentially act as a relaxation method inside a nonlinear Full
+Approximation Scheme or pseudo-time framework, but that would require a
+substantial redesign of the current physical-time solver. Such acceleration
+could help obtain a steady endpoint more efficiently. It would not eliminate
+the need for physical-time integration when the transient wetting and drying
+itself is the desired result.
+
+
+\section{Current Limitations}
+
+\begin{itemize}
+    \item Spatial reconstruction is first order.
+    \item The trapezoid is represented by Cartesian bed steps.
+    \item The discharge initial condition is not an exact developed
+    equilibrium.
+    \item An inlet-adjustment region may remain in steady discharge cases.
+    \item Baseline, refined-grid, and reduced-CFL comparisons are complete,
+    but only two systematically related grid levels were used, so a formal
+    observed convergence order remains incomplete.
+    \item A quantitative steady-state stopping tolerance has not been chosen.
+    \item Present Part 4 boundary forcing is steady; flood hydrographs and
+    other time-varying boundary conditions are not implemented.
+    \item Roughness patches represent distributed friction. They do not model
+    solid obstacles, three-dimensional turbulence, or sustained sloshing.
+    \item Complete inlet/outlet independence was not established for the
+    first and last regions of the wide multi-patch cases. The centrally
+    located single patch is less exposed to boundary influence, but central
+    placement alone is not a formal domain-length study.
+    \item Three-dimensional block rendering becomes expensive on refined
+    grids.
+    \item Depth and speed animations require history-enabled result files.
+    \item Result and checkpoint formats are intentionally incompatible across
+    solver stages when required metadata differ.
+\end{itemize}
+
+
+\end{document}
+

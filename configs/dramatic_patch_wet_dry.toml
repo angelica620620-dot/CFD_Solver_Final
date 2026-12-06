@@ -1,0 +1,126 @@
+# Single-patch flowing case for the Part 4 wetting-and-drying
+# trapezoidal shallow-water solver.
+#
+# Lengths are in meters and time is in seconds.
+#
+# The initial centerline depth leaves the upper trapezoidal banks dry.
+# A relatively rough central patch is used to produce a clearly visible
+# flow response while retaining a subcritical upstream condition.
+
+[simulation]
+name = "dramatic_patch_wet_dry"
+
+
+[domain]
+length = 200.0
+width = 20.0
+
+# This moderate grid is intended for routine Part 4 testing. A finer grid
+# can be used later for mesh-sensitivity work.
+nx = 200
+ny = 80
+
+# Centerline bed elevation:
+#
+# z_center(x) = bed_elevation_at_x0 - bed_slope*x
+bed_slope = 1.0e-3
+bed_elevation_at_x0 = 10.0
+
+
+[geometry]
+# Centered trapezoidal cross-section.
+#
+# With a total width of 20 m, bottom width of 10 m, and bank height
+# of 1 m, each bank has a 5 m horizontal run and a 5H:1V side slope.
+bottom_width = 10.0
+bank_height = 1.0
+
+
+[flow]
+mode = "discharge"
+
+gravity = 9.81
+
+# Imposed discharge per unit wetted horizontal width.
+#
+# At the upstream boundary, this value is assigned only to wet ghost
+# cells. The total imposed discharge therefore depends on the discrete
+# wetted width rather than the full 20 m bank-to-bank width.
+discharge_per_width = 0.40
+
+# Depths are measured vertically above the channel centerline bed.
+#
+# For h_center = 0.75 m:
+#
+# u_center = q/h = 0.40/0.75 = approximately 0.533 m/s
+# Fr_center = u/sqrt(g*h) = approximately 0.197
+#
+# The corresponding continuous wetted width is approximately 17.5 m,
+# although the numerical wetted width depends on the cell centers.
+initial_centerline_depth = 0.75
+downstream_centerline_depth = 0.75
+
+
+[roughness]
+base_manning_n = 0.030
+
+# This patch is intentionally much rougher than the base channel so its
+# influence on velocity, depth, shoreline position, and cross-channel
+# diversion is easier to observe.
+[[roughness.regions]]
+name = "dramatic_central_patch"
+manning_n = 0.150
+x_limits = [100.0, 125.0]
+y_limits = [2.0, 18.0]
+
+
+[wetting_drying]
+# Cells at or below this depth become exact dry states with:
+#
+# h = hu = hv = 0
+#
+# Any associated tiny volume adjustment is recorded explicitly.
+dry_depth = 1.0e-6
+
+# Separate regularization depth used only for wet-cell velocity
+# calculations and shallow-water source evaluations.
+velocity_depth = 1.0e-5
+
+# Negative depths with magnitude greater than this value are rejected.
+# Roundoff-scale negative depths within the tolerance are normalized to
+# zero and included in the numerical volume-correction history.
+negative_depth_tolerance = 1.0e-12
+
+
+[numerics]
+cfl = 0.4
+
+# This longer run allows the roughness disturbance and wet/dry shoreline
+# response to approach a steady condition.
+simulation_end_time = 500.0
+maximum_steps = 200000
+
+# Print and store residual and wet/dry diagnostics every this many
+# accepted time steps.
+print_every = 25
+
+
+[output]
+# Relative paths are resolved from the part4_scripts directory.
+directory = "output"
+
+show_summary = true
+save_results = true
+
+# Required for later depth and speed animations.
+save_history = true
+history_interval = 5.0
+
+
+[checkpoint]
+enabled = true
+interval = 25.0
+
+# Retain only latest_checkpoint.npz during routine long runs.
+keep_all = false
+save_on_interrupt = true

@@ -1,0 +1,1526 @@
+\documentclass[11pt]{article}
+
+\usepackage[letterpaper,margin=1in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{graphicx}
+\usepackage{subcaption}
+\usepackage{float}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.55em}
+
+\setlist[itemize]{
+    topsep=0.25em,
+    itemsep=0.2em
+}
+
+\setlist[enumerate]{
+    topsep=0.25em,
+    itemsep=0.3em
+}
+
+\definecolor{codegray}{rgb}{0.96,0.96,0.96}
+\definecolor{codegreen}{rgb}{0.0,0.45,0.2}
+\definecolor{codeblue}{rgb}{0.1,0.2,0.65}
+
+\lstset{
+    basicstyle=\ttfamily\small,
+    backgroundcolor=\color{codegray},
+    frame=single,
+    breaklines=true,
+    columns=fullflexible,
+    showstringspaces=false,
+    commentstyle=\color{codegreen},
+    keywordstyle=\color{codeblue},
+    numbers=left,
+    numberstyle=\tiny,
+    numbersep=8pt
+}
+
+\newcommand{\vect}[1]{\mathbf{#1}}
+\newcommand{\code}[1]{\texttt{#1}}
+
+\title{
+    Final Project:\\
+    A Two-Dimensional Wetting-and-Drying\\
+    Shallow-Water Solver
+}
+
+\author{Angelica Cuevas}
+
+\date{December 2026}
+
+
+\begin{document}
+
+\maketitle
+
+\tableofcontents
+
+\newpage
+
+
+\section{Introduction}
+
+The original project objective was to model two-dimensional unsteady
+open-channel flow through a trapezoidal channel using the depth-averaged
+shallow-water equations, spatially variable bed friction, and moving
+shoreline boundary conditions. More precisely, the shallow-water equations
+are a reduced model derived from incompressible free-surface flow by assuming
+hydrostatic vertical pressure and representing the horizontal velocity by its
+depth average.
+
+The purpose of the project was not only to produce a final flow field; the
+larger goal was to learn what is required to construct, verify, operate, and
+interpret a computational fluid dynamics solver. This required attention to
+the governing equations, numerical fluxes, bed-source balancing, timestep
+selection, friction treatment, wetting and drying, configuration management,
+restart capability, result storage, visualization, and quantitative
+verification.
+
+The final submitted implementation corresponds to Part 4 of a staged
+development process. The source and output files from Parts 1--3 are not
+included in this submission in order to reduce duplication and total archive
+size. Their methods and roles are summarized because they motivated the
+design of the final solver. Additional historical and operational detail is
+retained in:
+
+\begin{verbatim}
+additional_tex_files/CFD Solver Workflow.tex
+additional_tex_files/CFD Solver Notes.tex
+\end{verbatim}
+
+The principal objectives of the final solver were:
+
+\begin{itemize}
+    \item Solve the two-dimensional depth-averaged shallow-water equations
+    using a conservative finite-volume method.
+
+    \item Represent a longitudinally sloping trapezoidal channel on a
+    Cartesian grid.
+
+    \item Preserve a lake-at-rest equilibrium over nonuniform topography.
+
+    \item Allow water to wet and dry the sloping channel banks.
+
+    \item Maintain nonnegative water depth and exact dry-cell states.
+
+    \item Represent spatially variable Manning roughness.
+
+    \item Save diagnostics, checkpoints, results, figures, and animations in
+    reproducible case-specific directories.
+
+    \item Quantify conservation, grid sensitivity, timestep sensitivity, and
+    approach toward a steady endpoint.
+\end{itemize}
+
+
+\section{Solver Development}
+
+\subsection{Part 1: Rectangular Reference Solver}
+
+Part 1 established the original rectangular-channel implementation. It
+included:
+
+\begin{itemize}
+    \item Conservative shallow-water variables.
+    \item HLL approximate Riemann fluxes.
+    \item SSP-RK2 time integration.
+    \item A CFL-controlled adaptive timestep.
+    \item Manning bed friction.
+    \item Reflective side walls and streamwise flow boundaries.
+\end{itemize}
+
+This implementation provided a numerical reference before the project added
+modularity, complex geometry, or wetting and drying.
+
+
+\subsection{Part 2: Modular Solver}
+
+Part 2 reorganized the reference solver into separate configuration,
+numerical, plotting, and viewing modules. TOML configuration files replaced
+hard-coded parameters.
+
+This stage added:
+
+\begin{itemize}
+    \item Ordered spatial Manning-roughness regions.
+    \item Case-specific output directories.
+    \item Compressed NumPy result archives containing only numerical,
+    Boolean, and string arrays, allowing them to be loaded with
+    \code{allow\_pickle=False} without executing serialized Python objects.
+    \item Lightweight diagnostic and residual histories.
+    \item Optional full-field histories.
+    \item Periodic and interruption checkpoints.
+    \item Restart from a compatible checkpoint.
+    \item Static result plots and animations.
+\end{itemize}
+
+An important lesson from this stage was that reproducibility and data
+management are part of solver development. A numerical method is difficult
+to verify if its configurations, diagnostics, and outputs are not retained
+systematically.
+
+
+\subsection{Part 3: Trapezoidal Geometry and Well Balancing}
+
+Part 3 introduced a longitudinally sloping trapezoidal bed. The continuous
+trapezoid was represented using piecewise-constant cell-centered bed
+elevations on a Cartesian finite-volume grid.
+
+Adding bed topography exposed a limitation of a direct flux-plus-source
+implementation: the numerical pressure flux and bed-slope source could fail
+to cancel in a lake-at-rest state. Hydrostatic reconstruction was therefore
+introduced to obtain a well-balanced treatment.
+
+Here, ``well balanced'' has a specific numerical meaning. For still water,
+
+\[
+u=v=0,
+\qquad
+\eta=h+z_b=\text{constant}.
+\]
+
+In the continuous equations, the hydrostatic pressure gradient and the
+bed-slope source cancel exactly. A direct discrete treatment may not preserve
+that cancellation, especially because the Cartesian finite-volume grid
+represents the continuous trapezoidal banks as piecewise-constant bed steps.
+An imbalance would generate artificial currents even though the water
+surface is initially level. The trapezoidal channel makes this requirement
+important in both directions: bed elevation changes longitudinally with the
+channel slope and cross-channel along the two banks.
+
+This stage therefore demonstrated that a solver can remain numerically
+stable and still be physically incorrect if it cannot preserve a known
+equilibrium. The Part 4 lake-at-rest test later provided a direct numerical
+check of this property.
+
+
+\subsection{Part 4: Conservative Wetting and Drying}
+
+The final stage allowed the water surface to intersect the trapezoidal banks.
+It introduced:
+
+\begin{itemize}
+    \item Exact dry states with
+    \[
+    h=hu=hv=0.
+    \]
+
+    \item Separate dry-depth, velocity-depth, and negative-depth controls.
+
+    \item Wet/dry-aware hydrostatic reconstruction and HLL fluxes.
+
+    \item A draining limiter that prevents a donor cell from exporting more
+    water than it contains.
+
+    \item Analytic Manning damping in a Strang-split sequence.
+
+    \item Wet-cell, dry-cell, shoreline, and volume-correction diagnostics.
+
+    \item Depth, speed, and residual animation export.
+\end{itemize}
+
+This stage required more than allowing small depths. Dry cells had to remain
+exactly dry, newly wetted cells had to receive physically valid states, and
+the flux update had to remain conservative and positivity preserving.
+
+
+\section{Governing Equations}
+
+The solver uses the depth-averaged two-dimensional shallow-water equations.
+The conservative state is
+
+\[
+\vect{U}
+=
+\begin{bmatrix}
+h\\
+hu\\
+hv
+\end{bmatrix},
+\]
+
+where \(h\) is water depth and \(u\) and \(v\) are the downstream and
+cross-channel depth-averaged velocities.
+
+The governing system is written as
+
+\[
+\frac{\partial \vect{U}}{\partial t}
++
+\frac{\partial \vect{F}}{\partial x}
++
+\frac{\partial \vect{G}}{\partial y}
+=
+\vect{S},
+\]
+
+with fluxes
+
+\[
+\vect{F}
+=
+\begin{bmatrix}
+hu\\
+hu^2+\frac{1}{2}gh^2\\
+huv
+\end{bmatrix},
+\qquad
+\vect{G}
+=
+\begin{bmatrix}
+hv\\
+huv\\
+hv^2+\frac{1}{2}gh^2
+\end{bmatrix}.
+\]
+
+The source terms represent bed elevation and Manning friction. If \(z_b\) is
+the bed elevation, the gravitational bed contribution is
+
+\[
+\vect{S}_b
+=
+\begin{bmatrix}
+0\\
+-gh\frac{\partial z_b}{\partial x}\\
+-gh\frac{\partial z_b}{\partial y}
+\end{bmatrix}.
+\]
+
+For Manning coefficient \(n\), the friction source may be written
+
+\[
+\vect{S}_f
+=
+\begin{bmatrix}
+0\\
+-\dfrac{g n^2 u\sqrt{u^2+v^2}}{h^{1/3}}\\
+-\dfrac{g n^2 v\sqrt{u^2+v^2}}{h^{1/3}}
+\end{bmatrix}
+\]
+
+for a wet cell.
+
+The water-surface elevation is
+
+\[
+\eta = h+z_b.
+\]
+
+The principal physical assumptions are:
+
+\begin{itemize}
+    \item Hydrostatic vertical pressure.
+    \item Depth-averaged horizontal velocity.
+    \item Incompressible water.
+    \item No resolved vertical circulation.
+    \item Distributed bed resistance represented by Manning roughness.
+    \item No representation of solid obstacles by roughness patches.
+\end{itemize}
+
+
+\section{Numerical Method}
+
+\subsection{Finite-Volume Discretization}
+
+The domain is divided into Cartesian cells of size
+\(\Delta x\times\Delta y\). Each cell stores the average conservative state.
+
+For cell \((i,j)\), the semi-discrete update is
+
+\[
+\frac{d\vect{U}_{i,j}}{dt}
+=
+-\frac{
+\vect{F}_{i+\frac{1}{2},j}
+-
+\vect{F}_{i-\frac{1}{2},j}
+}{\Delta x}
+-\frac{
+\vect{G}_{i,j+\frac{1}{2}}
+-
+\vect{G}_{i,j-\frac{1}{2}}
+}{\Delta y}
++
+\vect{S}_{i,j}.
+\]
+
+This formulation makes conservation dependent on shared face fluxes rather
+than independent cell updates. The interface states are taken directly from the neighboring cell averages
+without higher-order slope reconstruction. The spatial discretization is
+therefore first order. This choice provided a robust starting point for
+wetting and drying, but it also introduces numerical diffusion and helps
+explain why localized velocity extrema remain more grid-sensitive than
+integrated quantities.
+
+This choice follows the course treatment of conservation laws in integral
+form and of finite-volume methods based on cell averages and shared numerical
+fluxes. The same lecture development also motivated treating discontinuous
+or strongly varying states through interface Riemann problems rather than
+independent pointwise updates.
+
+
+\subsection{HLL Flux}
+
+The lectures introduced Riemann problems and Godunov-type conservative
+updates, but a specific approximate interface solver was still required for
+the shallow-water system. The HLL method was selected because it represents
+the interface solution using estimated left- and right-moving waves while
+avoiding a complete eigenvector decomposition \cite{hll1983}. This provided a
+practical extension of the Riemann-problem framework developed in class and
+was appropriate for a first robust wetting-and-drying implementation.
+
+For left and right states, the HLL flux is
+
+\[
+\vect{F}_{\mathrm{HLL}}
+=
+\begin{cases}
+\vect{F}_L,
+&
+s_L\ge0,
+\\[4pt]
+\dfrac{
+s_R\vect{F}_L
+-
+s_L\vect{F}_R
++
+s_Ls_R
+\left(
+\vect{U}_R-\vect{U}_L
+\right)
+}{
+s_R-s_L
+},
+&
+s_L<0<s_R,
+\\[10pt]
+\vect{F}_R,
+&
+s_R\le0.
+\end{cases}
+\]
+
+For an \(x\)-direction interface, the gravity-wave speeds are
+
+\[
+c_L=\sqrt{g h_L},
+\qquad
+c_R=\sqrt{g h_R},
+\]
+
+and the bounding wave-speed estimates are
+
+\[
+s_L
+=
+\min
+\left(
+u_L-c_L,\,
+u_R-c_R
+\right),
+\qquad
+s_R
+=
+\max
+\left(
+u_L+c_L,\,
+u_R+c_R
+\right).
+\]
+
+The \(y\)-direction flux uses the analogous expressions with the
+cross-channel velocity \(v\). When hydrostatic reconstruction is active,
+these flux calculations use the reconstructed interface depths and momenta.
+If both interface states are dry, the numerical flux is set exactly to zero.
+
+
+\subsection{Hydrostatic Reconstruction}
+
+The finite-volume and numerical-flux material from class explains how to
+construct a conservative update for a homogeneous conservation law, but the
+shallow-water equations over a nonflat bed introduce an additional problem;
+the pressure flux and topographic source must cancel in equilibrium. A
+standard conservative flux alone does not guarantee that discrete balance.
+
+Hydrostatic reconstruction was therefore adopted from shallow-water-specific
+literature. It modifies the interface depths and adds compatible hydrostatic
+corrections so that lake-at-rest states are preserved over nonuniform
+topography while maintaining nonnegative reconstructed depth
+\cite{audusse2004}.
+
+At a face, a reference bed is defined by
+
+\[
+z^\star = \max(z_L,z_R).
+\]
+
+The reconstructed depths are
+
+\[
+h_L^\star
+=
+\max(0,\eta_L-z^\star),
+\qquad
+h_R^\star
+=
+\max(0,\eta_R-z^\star).
+\]
+
+Reconstructed momenta retain the original cell velocity when the
+reconstructed depth is wet. A reconstructed dry state is set exactly to zero.
+
+Hydrostatic pressure corrections are then applied to the left and right
+cells. This treatment prevents the solver from generating artificial flow
+from a stationary free surface.
+
+
+\subsection{SSP-RK2 Time Integration}
+
+The lectures connected monotone and TVD spatial schemes to the suppression of
+nonphysical oscillations near discontinuities. A compatible multistage
+time-integration method was needed so that increasing the temporal order
+would not discard the stability behavior of the forward-Euler update.
+
+SSP Runge--Kutta methods were historically described as TVD time
+discretizations. More generally, if a forward-Euler update preserves a
+suitable convex stability property under a timestep restriction, an SSP
+method is constructed from combinations of such updates so that the property
+can be retained under a related restriction \cite{gottlieb2001}. SSP-RK2 was therefore selected as a natural second-order time integrator for
+the finite-volume treatment of nonlinear shallow-water waves and moving
+wet/dry fronts.
+
+The spatial operator is advanced explicitly using the second-order SSP
+Runge--Kutta method:
+
+\[
+\vect{U}^{(1)}
+=
+\vect{U}^{n}
++
+\Delta t
+\mathcal{L}
+\left(
+\vect{U}^{n}
+\right),
+\]
+
+\[
+\vect{U}^{n+1}
+=
+\frac{1}{2}\vect{U}^{n}
++
+\frac{1}{2}
+\left[
+\vect{U}^{(1)}
++
+\Delta t
+\mathcal{L}
+\left(
+\vect{U}^{(1)}
+\right)
+\right].
+\]
+
+Boundary conditions are applied before each spatial-operator evaluation and
+after the accepted update.
+
+SSP-RK2 does not by itself prove that the complete wetting-and-drying solver
+is globally TVD. That property also depends on the spatial flux, source-term
+treatment, wet/dry operations, and timestep restriction. Its role here is to
+avoid unnecessarily losing the strong-stability behavior available from the
+forward-Euler spatial update.
+
+
+\subsection{CFL Timestep}
+
+The unsplit two-dimensional timestep is
+
+\[
+\Delta t
+=
+\frac{\mathrm{CFL}}{
+\displaystyle
+\max_{i,j}
+\left[
+\frac{|u|+\sqrt{gh}}{\Delta x}
++
+\frac{|v|+\sqrt{gh}}{\Delta y}
+\right]
+}.
+\]
+
+For the same grid and state,
+
+\[
+\Delta t_{\mathrm{CFL}=0.2}
+=
+\frac{1}{2}
+\Delta t_{\mathrm{CFL}=0.4}.
+\]
+
+A lower CFL therefore does not make the simulation faster. It reduces the
+timestep, increases the number of accepted steps, and provides greater
+stability margin and reduced temporal discretization error.
+
+This is the same basic role played by the CFL condition in the explicit
+time-marching schemes discussed in class: numerical information must not
+propagate farther in one update than the spatial discretization can support.
+
+The final timestep may be shortened so that the simulation ends exactly at
+the configured physical time. That shortened remainder should not be used as
+the representative timestep in a CFL comparison.
+
+
+\subsection{Wetting, Drying, and Positivity}
+
+The conservation-law methods introduced in class generally assume that the
+state remains physically admissible. A moving shoreline adds an additional
+difficulty because velocity is recovered by dividing momentum by depth while
+\(h\) approaches zero. A straightforward update can therefore produce
+unbounded computed velocity, negative depth, or a cell that exports more
+water than it contains. The wet/dry controls and draining limiter were added
+to address these shallow-water-specific requirements.
+
+Three independent controls are used:
+
+\begin{description}
+    \item[\code{dry\_depth}]
+    Determines whether a cell is classified as dry.
+
+    \item[\code{velocity\_depth}]
+    Regularizes velocity division and shallow source calculations.
+
+    \item[\code{negative\_depth\_tolerance}]
+    Distinguishes roundoff-scale negative depth from a physical-state failure.
+\end{description}
+
+The retained cases use
+
+\[
+h_{\mathrm{dry}}=10^{-6}\ \mathrm{m},
+\qquad
+h_{\mathrm{velocity}}=10^{-5}\ \mathrm{m},
+\qquad
+\epsilon_{h^-}=10^{-12}\ \mathrm{m}.
+\]
+
+The draining limiter scales all conservative components of an outgoing face
+flux using the water available in the donor cell. This prevents a cell from
+exporting more water during one timestep than it contains.
+
+Any roundoff-scale volume adjustment introduced by exact-dry normalization
+is accumulated and included explicitly in the conservation diagnostic.
+
+
+\subsection{Manning Friction}
+
+Manning friction is applied analytically in a Strang-split sequence:
+
+\begin{enumerate}
+    \item Half friction step.
+    \item Conservative SSP-RK2 flux and bed update.
+    \item Second half friction step.
+\end{enumerate}
+
+For a friction substep of duration \(\Delta \tau\), let
+
+\[
+\vect{q}^{\,*}
+=
+\begin{bmatrix}
+hu\\
+hv
+\end{bmatrix},
+\qquad
+h_{\mathrm{eff}}
+=
+\max
+\left(
+h,h_{\mathrm{velocity}}
+\right).
+\]
+
+The direction-preserving analytic damping update is
+
+\[
+\vect{q}^{\,\mathrm{new}}
+=
+\frac{
+\vect{q}^{\,*}
+}{
+1
++
+\Delta \tau
+\left(
+\dfrac{g n^2}{h_{\mathrm{eff}}^{7/3}}
+\right)
+\left\|
+\vect{q}^{\,*}
+\right\|
+}.
+\]
+
+Both momentum components receive the same damping factor, so friction reduces
+the momentum magnitude without changing its direction during the substep.
+Dry-cell momentum remains exactly zero.
+
+This treatment avoids an unstable explicit momentum subtraction in very
+shallow cells and preserves zero momentum in dry cells.
+
+The use of intermediate split states is conceptually similar to the
+fractional-step treatment of velocity and pressure discussed in class: both
+replace one coupled evolution with sequential subproblems. The operations are
+nevertheless different. A projection method predicts velocity, solves for a
+pressure correction, and enforces the incompressibility constraint. The
+present Strang split instead separates analytic Manning-friction evolution
+from the conservative shallow-water update. Its symmetric
+half-step/full-step/half-step ordering avoids favoring either end of the
+timestep and retains the expected second-order splitting structure when the
+component updates satisfy the required assumptions.
+
+
+\subsection{Initial and Boundary Conditions}
+
+The lake-at-rest case is initialized using a spatially constant water-surface
+elevation,
+
+\[
+h(x,y)
+=
+\max
+\left(
+0,\eta_0-z_b(x,y)
+\right),
+\qquad
+hu=hv=0.
+\]
+
+This produces a partially wet trapezoidal channel whose shoreline is
+determined by the intersection of the prescribed water surface and the bed.
+
+The discharge-driven cases are initialized from a prescribed centerline
+depth. Cross-channel water depth is reduced according to the trapezoidal bed,
+and cells above the initial shoreline are set dry. Wet cells receive the
+specified downstream discharge per unit width and zero cross-channel
+momentum.
+
+At the upstream boundary, the ghost-cell depth is constructed from the
+water-surface elevation in the first interior cell, while the prescribed
+discharge per unit width is imposed in wet ghost cells. At the downstream
+boundary, the water-surface elevation is determined from the prescribed
+downstream centerline depth. Momentum is copied from the final interior cell
+where both the donor and boundary states are wet.
+
+The two cross-channel boundaries are reflective slip walls. Depth and
+downstream momentum are copied into the ghost cells, while the sign of the
+normal cross-channel momentum is reversed. All boundary states are subjected
+to the same exact-dry normalization as the interior solution.
+
+These conditions are practical for the numerical demonstration but do not
+guarantee that the discharge-mode initial state is an exact developed-flow
+solution. The visible inlet-adjustment region and the need for
+boundary-location sensitivity checks follow partly from this limitation.
+
+
+\section{Software Implementation}
+
+The submitted solver consists of:
+
+\begin{description}
+    \item[\code{shallow\_water.py}]
+    Run, restart, output, and command-line coordination.
+
+    \item[\code{configuration.py}]
+    TOML loading, immutable configuration data, and validation.
+
+    \item[\code{solver.py}]
+    Geometry, boundary conditions, fluxes, reconstruction, friction,
+    diagnostics, checkpoints, and time integration.
+
+    \item[\code{plotting.py}]
+    Summary, field, three-dimensional, and animated visualization routines.
+
+    \item[\code{view\_results.py}]
+    Loading, validation, plotting, and animation of saved results.
+
+    \item[\code{compare\_results.py}]
+    Quantitative comparison of saved Part 4 result files.
+\end{description}
+
+\subsection{Configuration and Reproducibility}
+
+Each TOML file defines a complete numerical experiment independently of the
+Python source. A configuration records:
+
+\begin{itemize}
+    \item The case name, domain dimensions, and Cartesian grid.
+    \item Longitudinal bed slope and trapezoidal cross-section.
+    \item Initial and boundary flow data.
+    \item Base Manning roughness and ordered spatial roughness regions.
+    \item Wet/dry and negative-depth tolerances.
+    \item CFL number, final physical time, and maximum step count.
+    \item Result-history and checkpoint controls.
+\end{itemize}
+
+Separating these values from the implementation made it possible to perform
+grid- and CFL-sensitivity studies without modifying solver code. It also
+ensures that each retained output directory can be associated with a specific
+set of numerical and physical inputs. The exact lake-at-rest configuration is
+reproduced in Listing~\ref{lst:at-rest-config}.
+
+Final results and checkpoints are stored as compressed NumPy \code{.npz}
+archives. The payload contains only ordinary NumPy arrays with numerical,
+Boolean, or Unicode string data. Both the solver and viewer load these files
+with \code{allow\_pickle=False}; consequently, result loading does not depend
+on reconstructing arbitrary serialized Python objects.
+
+A typical run is
+
+\begin{verbatim}
+python shallow_water.py \
+    --config configs/dramatic_patch_wet_dry.toml
+\end{verbatim}
+
+A saved field plot is viewed with
+
+\begin{verbatim}
+python view_results.py \
+    output/dramatic_patch_wet_dry/final_result.npz \
+    --plot fields
+\end{verbatim}
+
+An animation is viewed with
+
+\begin{verbatim}
+python view_results.py \
+    output/dramatic_patch_wet_dry/final_result.npz \
+    --animate depth
+\end{verbatim}
+
+More complete operational instructions are retained in the supplemental Notes
+and Workflow documents.
+
+
+\section{Verification Strategy}
+
+The verification program addressed the following questions:
+
+\begin{enumerate}
+    \item Does the solver preserve a partially wet lake-at-rest equilibrium?
+
+    \item Does water depth remain nonnegative?
+
+    \item Do dry cells retain exact zero depth and momentum?
+
+    \item Does the finite-volume update conserve water?
+
+    \item Does reducing the timestep materially change the solution?
+
+    \item Does refining the grid materially change the solution?
+
+    \item Is the flow approaching a steady endpoint?
+
+    \item Can a checkpointed simulation restart correctly?
+
+    \item Could inlet or outlet placement influence the interpreted result?
+\end{enumerate}
+
+
+\subsection{Residual Definitions}
+
+The state residuals are
+
+\[
+R_h
+=
+\frac{
+\max_{i,j}
+\left|
+h_{i,j}^{n+1}-h_{i,j}^{n}
+\right|
+}{
+\Delta t
+},
+\]
+
+\[
+R_{hu}
+=
+\frac{
+\max_{i,j}
+\left|
+(hu)_{i,j}^{n+1}-(hu)_{i,j}^{n}
+\right|
+}{
+\Delta t
+},
+\]
+
+\[
+R_{hv}
+=
+\frac{
+\max_{i,j}
+\left|
+(hv)_{i,j}^{n+1}-(hv)_{i,j}^{n}
+\right|
+}{
+\Delta t
+}.
+\]
+
+The instantaneous discharge imbalance is
+
+\[
+R_Q
+=
+\left|
+Q_{\mathrm{in}}-Q_{\mathrm{out}}
+\right|.
+\]
+
+The corrected cumulative mass residual is
+
+\[
+R_M(t)
+=
+V(t)-V(0)
+-
+\int_0^t
+\left(
+Q_{\mathrm{in}}-Q_{\mathrm{out}}
+\right)\,dt
+-
+V_{\mathrm{dry\ correction}}(t).
+\]
+
+A nonzero \(R_Q\) does not by itself indicate a conservation error. During
+filling or drawdown, unequal boundary discharges are physically consistent
+with changing water storage. The corrected mass residual measures whether
+the storage change agrees with the integrated flux and explicit dry-state
+correction.
+
+
+\section{Verification Results}
+
+\subsection{Partially Wet Lake at Rest}
+
+The lake-at-rest case used a \(100\times40\) grid, CFL \(=0.4\), and a
+20 s end time.
+
+The final results were:
+
+\begin{center}
+\begin{tabular}{lr}
+\toprule
+Quantity & Final value\\
+\midrule
+Maximum speed &
+\(1.2915\times10^{-15}\ \mathrm{m/s}\)\\
+Discharge imbalance &
+\(1.3723\times10^{-15}\ \mathrm{m^3/s}\)\\
+Corrected mass residual &
+\(3.0365\times10^{-14}\ \mathrm{m^3}\)\\
+Wet-cell water-surface range &
+\(0\ \mathrm{m}\)\\
+Dry-cell depth &
+exactly zero\\
+Dry-cell momentum &
+exactly zero\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+These values are at floating-point roundoff level and verify well balancing,
+stationary shorelines, positivity, exact dry states, and finite-volume
+conservation for the retained grid.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[
+        width=0.96\textwidth
+    ]{output/at_rest_wet_dry/plots/05_fields.png}
+    \caption{
+        Partially wet lake-at-rest field result. Velocity remains at
+        roundoff level while the water surface and shoreline remain
+        stationary.
+    }
+    \label{fig:lake-at-rest-fields}
+\end{figure}
+
+The corresponding animations are retained at:
+
+\begin{itemize}
+    \item \path{output/at_rest_wet_dry/plots/05_depth.gif}
+    \item \path{output/at_rest_wet_dry/plots/05_speed.gif}
+    \item \path{output/at_rest_wet_dry/plots/05_residuals_fast.gif}
+\end{itemize}
+
+
+\subsection{Grid Sensitivity}
+
+The baseline used \(300\times180\) cells. The refined comparison used
+\(450\times270\) cells. Both used CFL \(=0.4\) and were compared at
+\(t=600\ \mathrm{s}\).
+
+\begin{center}
+\begin{tabular}{lr}
+\toprule
+Quantity & Relative difference\\
+\midrule
+Domain volume & \(0.686\%\)\\
+Wet-cell fraction & \(0.584\%\)\\
+Maximum depth & \(0.320\%\)\\
+Maximum speed & \(7.517\%\)\\
+Inflow discharge & \(0.180\%\)\\
+Outflow discharge & \(0.131\%\)\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The integrated quantities differed by less than one percent. The larger
+maximum-speed difference shows that a localized extreme remains more
+grid-sensitive than the volume, wet fraction, depth, and boundary
+discharges.
+
+The depth, downstream-momentum, and cross-channel-momentum residuals in the
+refined result were approximately 76\%, 95\%, and 95\% lower than their
+baseline values at 600 s.
+
+Two grid levels provide a sensitivity comparison, not a formal observed
+order of convergence. At least three systematically related grids and a
+defined scalar error measure would be needed for a formal order estimate.
+
+\begin{figure}[H]
+    \centering
+
+    \begin{subfigure}{0.49\textwidth}
+        \centering
+        \includegraphics[width=\textwidth]{output/wide_multi_patch_balanced_drawdown/plots/00_fields.png}
+        \caption{Baseline \(300\times180\) result.}
+        \label{fig:grid-baseline}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}{0.49\textwidth}
+        \centering
+        \includegraphics[width=\textwidth]{output/wide_multi_patch_balanced_drawdown_refined/plots/01_fields.png}
+        \caption{Refined \(450\times270\) result.}
+        \label{fig:grid-refined}
+    \end{subfigure}
+
+    \caption{Baseline and refined multi-patch field results at the same physical time of \(600\ \mathrm{s}\).}
+    \label{fig:grid-sensitivity}
+\end{figure}
+
+
+\subsection{CFL Sensitivity}
+
+The timestep-sensitivity comparison retained the \(300\times180\) grid and
+changed only the CFL number from 0.4 to 0.2.
+
+\begin{center}
+\begin{tabular}{lr}
+\toprule
+Quantity & Relative difference\\
+\midrule
+Domain volume & \(0.000865\%\)\\
+Wet-cell fraction & \(0.120\%\)\\
+Maximum depth & \(0.000298\%\)\\
+Maximum speed & \(0.0129\%\)\\
+Inflow discharge & \(0.000052\%\)\\
+Outflow discharge & \(0.00186\%\)\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The CFL 0.4 case required 32667 accepted steps, while the CFL 0.2 case
+required 65331 steps. The representative average timesteps were
+
+\[
+\overline{\Delta t}_{0.4}
+=
+0.0183672\ \mathrm{s},
+\]
+
+and
+
+\[
+\overline{\Delta t}_{0.2}
+=
+0.0091840\ \mathrm{s}.
+\]
+
+The lower CFL therefore halved the average timestep and almost exactly
+doubled the step count. The very small physical differences indicate low
+sensitivity to the selected stable timestep.
+
+
+\subsection{Mass Conservation and Positivity}
+
+Across the evaluated Part 4 cases, corrected cumulative mass residuals
+remained between approximately \(10^{-14}\) and \(10^{-10}\ \mathrm{m^3}\).
+Relative to domain volumes of approximately \(2000\ \mathrm{m^3}\), these
+errors were approximately \(10^{-15}\%\) to \(10^{-11}\%\).
+
+The solver and result viewer also verified that:
+
+\begin{itemize}
+    \item No stored value was NaN or infinite.
+    \item No depth violated the configured negative-depth tolerance.
+    \item Every dry cell had exactly zero depth.
+    \item Every dry cell had exactly zero momentum.
+\end{itemize}
+
+The small corrected mass residuals show that nonzero inlet--outlet discharge
+imbalance during drawdown represents water-storage change rather than loss
+of finite-volume conservation.
+
+
+\subsection{Long Square-Cell Case}
+
+The long-duration case used \(1500\times225\) cells:
+
+\[
+\Delta x
+=
+\frac{200}{1500}
+=
+0.1333\ \mathrm{m},
+\]
+
+\[
+\Delta y
+=
+\frac{30}{225}
+=
+0.1333\ \mathrm{m}.
+\]
+
+It therefore used approximately square cells. The simulation reached
+1200 s after 141084 accepted steps.
+
+Its final values included:
+
+\begin{center}
+\begin{tabular}{lr}
+\toprule
+Quantity & Final value\\
+\midrule
+Inflow discharge &
+\(6.300016\ \mathrm{m^3/s}\)\\
+Outflow discharge &
+\(6.296798\ \mathrm{m^3/s}\)\\
+Discharge imbalance &
+\(3.2177\times10^{-3}\ \mathrm{m^3/s}\)\\
+Relative discharge imbalance &
+\(0.0511\%\)\\
+Corrected mass residual &
+\(-1.7315\times10^{-10}\ \mathrm{m^3}\)\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The discharge mismatch became small, but the state-residual histories were
+still declining. The case is therefore described as approaching a steady
+endpoint rather than proven fully steady.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[
+        width=0.96\textwidth
+    ]{output/wide_multi_patch_square_long/plots/04_fields.png}
+    \caption{
+        Long-duration \(1500\times225\) square-cell multi-patch result.
+        The solution demonstrates wetting, drying, lateral diversion, and
+        continued approach toward discharge equilibrium.
+    }
+    \label{fig:square-long}
+\end{figure}
+
+
+\section{Roughness Demonstration Cases}
+
+\subsection{Central Single-Patch Case}
+
+The central roughness case is the preferred physically interpretable
+roughness demonstration. Its central placement reduces likely inlet and
+outlet influence and approximately preserves cross-channel symmetry.
+
+The case demonstrates:
+
+\begin{itemize}
+    \item Backwater upstream of the roughness patch.
+    \item Reduced velocity within the high-roughness region.
+    \item Downstream acceleration.
+    \item Movement of the wet/dry shoreline.
+\end{itemize}
+
+Its final discharge imbalance was \(0.468\%\) of inflow, while its corrected
+mass residual was \(5.1102\times10^{-11}\ \mathrm{m^3}\).
+
+\IfFileExists{output/dramatic_patch_wet_dry/plots/08_fields.png}{
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.96\textwidth]{output/dramatic_patch_wet_dry/plots/08_fields.png}
+    \caption{
+        Central single-patch result. The approximately symmetric roughness
+        placement produces an interpretable backwater response, reduced
+        velocity through the rough region, downstream recovery, and shoreline
+        movement.
+    }
+    \label{fig:single-patch-fields}
+\end{figure}
+}{
+\begin{center}
+\textit{The central single-patch field figure will be inserted after it is
+saved as \code{output/dramatic\_patch\_wet\_dry/plots/08\_fields.png}.}
+\end{center}
+}
+
+
+\subsection{Multiple-Patch Cases}
+
+The multiple-patch cases were designed primarily as numerical capability
+demonstrations rather than calibrated physical flood models.
+
+Alternating upper- and lower-channel roughness regions generated:
+
+\begin{itemize}
+    \item Cross-channel flow redistribution.
+    \item Acceleration through lower-resistance corridors.
+    \item Wetting and drying of the widened trapezoidal banks.
+    \item Spatially varying velocity and water depth.
+\end{itemize}
+
+The first and final roughness regions are relatively close to the inlet and
+outlet. Complete boundary independence was therefore not demonstrated.
+These results should be interpreted as solver showcases rather than
+boundary-independent predictions of a natural channel.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.96\textwidth]{output/wide_multi_patch_wet_dry/plots/07_fields.png}
+    \caption{
+        Multiple-patch wetting-and-drying demonstration. Alternating roughness
+        regions redirect the depth-averaged flow and create spatially varying
+        depth, downstream velocity, and cross-channel velocity. This case is
+        presented as a numerical capability demonstration rather than a
+        calibrated natural-channel prediction.
+    }
+    \label{fig:multi-patch-fields}
+\end{figure}
+
+
+\section{Discussion and Lessons Learned}
+
+\subsection{A Running Solver Is Not Necessarily a Verified Solver}
+
+One of the main lessons from this project was that numerical execution alone
+does not establish correctness. Separate tests were needed for:
+
+\begin{itemize}
+    \item Conservation.
+    \item Positivity.
+    \item Equilibrium preservation.
+    \item Grid sensitivity.
+    \item Timestep sensitivity.
+    \item Approach toward steady state.
+    \item Boundary influence.
+\end{itemize}
+
+A solver may remain finite while producing artificial flow over topography,
+negative depth near a shoreline, or a nonconservative change in water volume.
+
+
+\subsection{Discharge Imbalance Is Not Mass Error}
+
+The inlet and outlet discharges do not need to match during a transient. Their
+difference is the rate at which water storage changes inside the domain.
+
+The long square-cell case retained a declining discharge imbalance while its
+corrected cumulative mass residual remained nearly zero. This means the
+domain was still adjusting physically, not losing water numerically.
+
+
+\subsection{Grid Refinement Has Multiple Costs}
+
+Refining a grid increases the number of cells and normally decreases the
+stable CFL timestep. Computational cost therefore increases through both
+more spatial work per step and more steps per physical second.
+
+The square-cell case demonstrated this cost directly: it required 141084
+accepted steps to reach 1200 s and produced a large history-enabled result
+file.
+
+
+\subsection{Visual and Quantitative Evidence Serve Different Roles}
+
+The field figures and animations clearly demonstrate shoreline motion and
+flow redistribution. However, they cannot establish conservation or
+grid independence by themselves.
+
+Conversely, a small mass residual does not prove that a local velocity peak is
+grid independent. The most reliable interpretation uses visual and
+quantitative evidence together.
+
+
+\section{Current Limitations}
+
+The final solver has the following limitations:
+
+\begin{itemize}
+    \item Spatial reconstruction is first order and numerically diffusive.
+
+    \item The trapezoidal banks are represented by Cartesian bed steps rather
+    than boundary-fitted sloping cells.
+
+    \item The discharge-mode initial state is not an exact developed
+    trapezoidal-channel equilibrium.
+
+    \item An inlet-adjustment region remains visible near the upstream
+    boundary.
+
+    \item Only two systematically related grids were used, so a formal
+    convergence order was not calculated.
+
+    \item The localized maximum velocity remained more grid-sensitive than
+    integrated quantities.
+
+    \item No formal steady-state stopping tolerance was selected.
+
+    \item Complete domain-length independence was not established for the
+    multi-patch cases.
+
+    \item Boundary forcing is steady rather than hydrograph driven.
+
+    \item Roughness regions represent distributed resistance rather than solid
+    obstacles.
+
+    \item The depth-averaged model cannot resolve vertical circulation,
+    turbulence structure, or true three-dimensional sloshing.
+
+    \item Three-dimensional block rendering and full-field history become
+    expensive on refined grids.
+\end{itemize}
+
+
+\section{Possible Extensions}
+
+Several extensions could build on the present solver. Higher-order spatial
+reconstruction or adaptive refinement could reduce numerical diffusion and
+provide greater resolution near moving shorelines, roughness transitions,
+and strong depth gradients.
+
+The V- and W-cycle methods discussed in class also motivated consideration of
+multilevel acceleration. The current solver advances the nonlinear
+shallow-water equations explicitly in physical time and does not form the
+global algebraic error equation used by conventional multigrid. A future
+multilevel method would require conservative and well-balanced transfer of
+depth and momentum between grids, including special treatment of wet/dry
+interfaces. Such a method could accelerate convergence toward a steady
+endpoint, although it would not replace physical-time integration when the
+transient shoreline motion is itself of interest.
+
+Application to a real channel would additionally require measured bathymetry,
+an inflow hydrograph, downstream stage information, calibrated roughness, and
+field observations for validation. Further numerical verification could use
+three systematically refined grids, a manufactured solution, automated
+regression tolerances, and a quantitative steady-state stopping criterion.
+
+
+\section{Conclusions}
+
+The staged development process produced a conservative, two-dimensional
+shallow-water solver with wetting and drying for trapezoidal open-channel
+flow.
+
+The final implementation successfully demonstrated:
+
+\begin{itemize}
+    \item Well-balanced lake-at-rest preservation.
+    \item Exact dry states and nonnegative water depth.
+    \item Conservative wetting and drying.
+    \item Spatially variable Manning resistance.
+    \item Moving shorelines.
+    \item Checkpoint restart.
+    \item Reproducible TOML configurations.
+    \item Static and animated result visualization.
+    \item Quantitative grid and CFL sensitivity assessment.
+\end{itemize}
+
+The lake-at-rest test was preserved to floating-point precision, and corrected
+mass residuals were negligible relative to total domain volume. CFL
+sensitivity was small. Integrated grid-sensitive quantities differed by less
+than one percent, although the localized maximum speed retained a larger
+difference.
+
+The long square-cell case approached discharge equilibrium but retained
+declining state residuals. This result should not be presented as perfectly
+steady. Instead, it demonstrates stable and conservative continued evolution
+on a substantially refined grid.
+
+The project showed that building a CFD solver requires more than implementing
+the governing equations. Numerical balance, positivity, conservation,
+configuration management, reproducible output, and honest interpretation of
+limitations are equally important. The resulting solver provides a useful
+foundation for higher-order methods, multilevel acceleration, and future
+application to measured open-channel or flood-flow problems.
+
+The main project discussion ends here. The following appendices are included
+for reproducibility and provide the exact verification configuration,
+essential commands, and a summary of the submitted cases.
+
+\appendix
+
+
+\section{Partially Wet Lake-at-Rest Configuration}
+
+The exact configuration used for the Part 4 lake-at-rest verification is
+included directly from the submitted TOML file. It provides a concrete
+example of how the domain, geometry, flow initialization, wet/dry controls,
+numerical parameters, output history, and checkpoint behavior are defined
+without changing the Python implementation.
+
+\lstinputlisting[
+    caption={
+        Partially wet lake-at-rest verification configuration.
+    },
+    label={lst:at-rest-config}
+]{configs/at_rest_wet_dry.toml}
+
+
+\section{Essential Commands}
+
+Activate the project environment with:
+
+\begin{verbatim}
+source .venv/bin/activate
+\end{verbatim}
+
+Run the default solver case with:
+
+\begin{verbatim}
+python shallow_water.py
+\end{verbatim}
+
+Run a selected configuration with:
+
+\begin{verbatim}
+python shallow_water.py \
+    --config configs/<case>.toml
+\end{verbatim}
+
+Restart from a checkpoint with:
+
+\begin{verbatim}
+python shallow_water.py \
+    --config configs/<case>.toml \
+    --restart output/<case>/checkpoints/latest_checkpoint.npz
+\end{verbatim}
+
+Open saved results with:
+
+\begin{verbatim}
+python view_results.py \
+    output/<case>/final_result.npz \
+    --plot fields
+\end{verbatim}
+
+Save an animation with:
+
+\begin{verbatim}
+python view_results.py \
+    output/<case>/final_result.npz \
+    --animate depth \
+    --save-animation output/<case>/plots/depth.gif
+\end{verbatim}
+
+
+\section{Submitted Cases}
+
+\begin{description}
+    \item[\code{at\_rest\_wet\_dry.toml}]
+    Partially wet lake-at-rest verification.
+
+    \item[\code{dramatic\_patch\_wet\_dry.toml}]
+    Preferred central single-patch physical demonstration.
+
+    \item[\code{double\_patch\_wet\_dry.toml}]
+    Moderate two-patch integration case.
+
+    \item[\code{dramatic\_double\_patch\_wet\_dry.toml}]
+    Strong two-patch stress case.
+
+    \item[\code{wide\_multi\_patch\_balanced\_drawdown.toml}]
+    Baseline \(300\times180\), CFL 0.4 case.
+
+    \item[\code{wide\_multi\_patch\_balanced\_drawdown\_refined.toml}]
+    Refined \(450\times270\), CFL 0.4 case.
+
+    \item[\code{wide\_multi\_patch\_balanced\_drawdown\_cfl020.toml}]
+    Baseline-grid CFL 0.2 comparison.
+
+    \item[\code{wide\_multi\_patch\_square\_long.toml}]
+    Long-duration \(1500\times225\) square-cell showcase.
+\end{description}
+
+
+\section{Supplemental Material}
+
+The submission archive includes:
+
+\begin{itemize}
+    \item Final Part 4 Python source.
+    \item TOML configuration files.
+    \item Saved NPZ result archives.
+    \item Checkpoints retained from the completed simulations.
+    \item Static field and summary figures.
+    \item Depth, speed, and residual GIF animations.
+    \item The detailed Notes and Workflow TeX/PDF files.
+\end{itemize}
+
+The supplemental technical documents are:
+
+\begin{verbatim}
+additional_tex_files/CFD Solver Notes.tex
+additional_tex_files/CFD Solver Notes.pdf
+additional_tex_files/CFD Solver Workflow.tex
+additional_tex_files/CFD Solver Workflow.pdf
+\end{verbatim}
+
+
+\begin{thebibliography}{9}
+
+\bibitem{hll1983}
+A. Harten, P. D. Lax, and B. van Leer,
+``On Upstream Differencing and Godunov-Type Schemes for Hyperbolic
+Conservation Laws,''
+\textit{SIAM Review}, vol. 25, no. 1, pp. 35--61, 1983.\\
+\url{https://doi.org/10.1137/1025002}
+
+\bibitem{audusse2004}
+E. Audusse, F. Bouchut, M.-O. Bristeau, R. Klein, and B. Perthame,
+``A Fast and Stable Well-Balanced Scheme with Hydrostatic Reconstruction
+for Shallow Water Flows,''
+\textit{SIAM Journal on Scientific Computing}, vol. 25, no. 6,
+pp. 2050--2065, 2004.\\
+\url{https://doi.org/10.1137/S1064827503431090}
+
+\bibitem{gottlieb2001}
+S. Gottlieb, C.-W. Shu, and E. Tadmor,
+``Strong Stability-Preserving High-Order Time Discretization Methods,''
+\textit{SIAM Review}, vol. 43, no. 1, pp. 89--112, 2001.\\
+\url{https://doi.org/10.1137/S003614450036757X}
+
+\end{thebibliography}
+
+
+\end{document}
